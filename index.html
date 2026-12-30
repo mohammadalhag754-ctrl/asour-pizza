@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#E73841" />
+  <title>المستودع المركزي — نظام إدارة الإمداد والبيتزا</title>
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- شاشة التحميل الأولية -->
+  <div id="app-loader" class="app-loader" aria-live="polite">
+    <div class="loader-content">
+      <img src="assets/logo.png" alt="شعار المستودع المركزي" class="loader-logo" />
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="loader-text">جاري تجهيز النظام...</p>
+    </div>
+  </div>
+
+  <!-- صفحة تسجيل الدخول -->
+  <section id="login-view" class="login-view hidden" aria-label="تسجيل الدخول">
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="assets/logo.png" alt="شعار مطاعم البيتزا" class="login-logo" />
+        <h1>المستودع المركزي</h1>
+        <p>نظام إدارة المخزون وسلاسل الإمداد للأفرع</p>
+      </div>
+
+      <form id="login-form" class="login-form" novalidate>
+        <div class="field">
+          <label for="login-email">البريد الإلكتروني</label>
+          <input id="login-email" type="email" autocomplete="email" placeholder="example@pizza-chain.com" required />
+        </div>
+
+        <div class="field">
+          <label for="login-password">كلمة المرور</label>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        </div>
+
+        <div id="login-error" class="form-error hidden" role="alert"></div>
+
+        <button type="submit" id="login-submit" class="btn btn-primary btn-block btn-lg">
+          تسجيل الدخول
+        </button>
+      </form>
+
+      <div class="login-divider">
+        <span>أو معاينة سريعة</span>
+      </div>
+
+      <div class="demo-actions">
+        <button type="button" id="demo-warehouse-btn" class="btn btn-subtle btn-block">
+          تجربة بوابة المستودع المركزي (بيانات تجريبية)
+        </button>
+        <button type="button" id="demo-branch-btn" class="btn btn-ghost btn-block">
+          تجربة بوابة طلبات الفرع (فرع العليا)
+        </button>
+      </div>
+
+      <p class="login-footnote">
+        الوضع التجريبي يعمل محلياً داخل المتصفح لتجربة الواجهة، بينما تسجيل الدخول الفعلي يتصل مباشرة بـ Firebase.
+      </p>
+    </div>
+  </section>
+
+  <!-- واجهة التطبيق الرئيسية -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- الشريط العلوي -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-brand">
+          <img src="assets/logo.png" alt="الشعار" class="topbar-logo" />
+          <div class="topbar-title-group">
+            <span class="topbar-title">المستودع المركزي</span>
+            <span id="topbar-subtitle" class="topbar-subtitle">إدارة الإمداد</span>
+          </div>
+          <span id="mode-indicator" class="badge badge-warning badge-sm hidden">وضع تجريبي</span>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" id="role-switch-btn" class="btn btn-ghost btn-sm hidden" title="تبديل العرض">
+            تبديل البوابة
+          </button>
+          <div class="user-chip" id="user-chip">
+            <span class="user-avatar" id="user-avatar">م</span>
+            <span class="user-name" id="user-name">مدير المستودع</span>
+          </div>
+          <button type="button" id="logout-btn" class="icon-btn" title="تسجيل الخروج" aria-label="تسجيل الخروج"></button>
+        </div>
+      </div>
+
+      <!-- شريط التبويبات النظيف -->
+      <nav id="main-nav" class="main-nav" aria-label="التنقل الرئيسي"></nav>
+    </header>
+
+    <!-- منطقة المحتوى -->
+    <main id="main-content" class="main-content"></main>
+
+    <!-- شريط السلة العائم لبوابة الفرع -->
+    <div id="floating-cart-bar" class="floating-cart-bar hidden" role="region" aria-label="سلة الطلبية">
+      <button type="button" id="open-cart-btn" class="floating-cart-btn">
+        <span class="floating-cart-info">
+          <span class="floating-cart-badge" id="cart-count-badge">0</span>
+          <span class="floating-cart-label">مراجعة سلة الطلبية</span>
+        </span>
+        <span class="floating-cart-cta">
+          <span id="cart-total-units">0 وحدة</span>
+          <span class="floating-cart-arrow" id="cart-arrow-icon"></span>
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <!-- نافذة منبثقة عامة (Modal) -->
+  <div id="modal-backdrop" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div id="modal-panel" class="modal-panel">
+      <div class="modal-header">
+        <h2 id="modal-title" class="modal-title">عنوان</h2>
+        <button type="button" class="icon-btn" data-close-modal aria-label="إغلاق"></button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer hidden"></div>
+    </div>
+  </div>
+
+  <!-- درج جانبي لتفاصيل الطلبيات وتنفيذ الـ Check (Slide-over Drawer) -->
+  <div id="drawer-backdrop" class="overlay overlay-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div id="drawer-panel" class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <h2 id="drawer-title" class="drawer-title">تفاصيل الطلبية</h2>
+          <p id="drawer-subtitle" class="drawer-subtitle"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close-drawer aria-label="إغلاق"></button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+      <div id="drawer-footer" class="drawer-footer hidden"></div>
+    </div>
+  </div>
+
+  <!-- درج سفلي لسلة الطلبية في بوابة الفرع (Bottom Sheet) -->
+  <div id="sheet-backdrop" class="overlay overlay-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div id="sheet-panel" class="sheet-panel">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="drawer-header">
+        <div>
+          <h2 id="sheet-title" class="drawer-title">سلة الطلبية</h2>
+          <p id="sheet-subtitle" class="drawer-subtitle"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close-sheet aria-label="إغلاق"></button>
+      </div>
+      <div id="sheet-body" class="drawer-body"></div>
+      <div id="sheet-footer" class="drawer-footer"></div>
+    </div>
+  </div>
+
+  <!-- حاوية الإشعارات -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

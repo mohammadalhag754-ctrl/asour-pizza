@@ -1,0 +1,580 @@
+// طبقة البيانات الموحدة: تدعم Firebase Firestore (لحظياً) + الوضع التجريبي المحلي (LocalStorage)
+
+import {
+  db,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  orderBy,
+  limit,
+  onSnapshot,
+  writeBatch,
+  runTransaction,
+  serverTimestamp
+} from "../firebase-config.js";
+import {
+  CATEGORIES,
+  INITIAL_BRANCHES,
+  INITIAL_ITEMS,
+  buildDemoOrders,
+  buildDemoMovements
+} from "./seed-data.js";
+import { toMillis } from "./utils.js";
+
+const DEMO_STORAGE_KEY = "pizza_warehouse_demo_v1";
+
+function loadDemoState() {
+  try {
+    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+  const initial = {
+    categories: [...CATEGORIES],
+    branches: [...INITIAL_BRANCHES],
+    items: INITIAL_ITEMS.map((item) => ({ ...item, id: item.sku, updatedAt: Date.now() })),
+    orders: buildDemoOrders(),
+    movements: buildDemoMovements(),
+    orderSeq: 105
+  };
+  saveDemoState(initial);
+  return initial;
+}
+
+function saveDemoState(state) {
+  try {
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota error
+  }
+}
+
+export class WarehouseStore {
+  constructor() {
+    this.mode = "firebase"; // "firebase" | "demo"
+    this.unsubs = [];
+    this.demoListeners = new Set();
+    this.demoState = null;
+  }
+
+  setMode(mode) {
+    this.cleanup();
+    this.mode = mode;
+    if (mode === "demo") {
+      this.demoState = loadDemoState();
+    }
+  }
+
+  cleanup() {
+    this.unsubs.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore
+      }
+    });
+    this.unsubs = [];
+    this.demoListeners.clear();
+  }
+
+  resetDemoData() {
+    localStorage.removeItem(DEMO_STORAGE_KEY);
+    this.demoState = loadDemoState();
+    this._emitDemo();
+  }
+
+  _emitDemo() {
+    if (!this.demoState) return;
+    saveDemoState(this.demoState);
+    this.demoListeners.forEach((cb) => cb(this.demoState));
+  }
+
+  // ---------- قراءة بيانات المستخدم ----------
+  async getUserProfile(uid) {
+    if (this.mode === "demo") {
+      return null;
+    }
+    const snap = await getDoc(doc(db, "users", uid));
+    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  }
+
+  async saveUserProfile(uid, profileData) {
+    if (this.mode === "demo") return profileData;
+    await setDoc(doc(db, "users", uid), {
+      ...profileData,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    return profileData;
+  }
+
+  // ---------- الاشتراك اللحظي في البيانات ----------
+  subscribeAll({ onCategories, onItems, onBranches, onOrders, onMovements, onError }) {
+    this.cleanup();
+
+    if (this.mode === "demo") {
+      if (!this.demoState) this.demoState = loadDemoState();
+      const push = (st) => {
+        onCategories([...st.categories].sort((a, b) => (a.order || 0) - (b.order || 0)));
+        onItems([...st.items]);
+        onBranches([...st.branches]);
+        onOrders([...st.orders].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)));
+        onMovements([...st.movements].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)));
+      };
+      this.demoListeners.add(push);
+      push(this.demoState);
+      return () => this.demoListeners.delete(push);
+    }
+
+    // Firestore Real-time Listeners
+    const safeErr = (label) => (err) => {
+      console.error(`Firestore error (${label}):`, err);
+      if (onError) onError(err, label);
+    };
+
+    const uCats = onSnapshot(collection(db, "categories"), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (list.length === 0) {
+        onCategories([...CATEGORIES]);
+      } else {
+        onCategories(list.sort((a, b) => (a.order || 0) - (b.order || 0)));
+      }
+    }, safeErr("categories"));
+
+    const uItems = onSnapshot(collection(db, "items"), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onItems(list);
+    }, safeErr("items"));
+
+    const uBranches = onSnapshot(collection(db, "branches"), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onBranches(list);
+    }, safeErr("branches"));
+
+    const qOrders = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(150));
+    const uOrders = onSnapshot(qOrders, (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onOrders(list);
+    }, safeErr("orders"));
+
+    const qMov = query(collection(db, "movements"), orderBy("createdAt", "desc"), limit(200));
+    const uMov = onSnapshot(qMov, (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onMovements(list);
+    }, safeErr("movements"));
+
+    this.unsubs.push(uCats, uItems, uBranches, uOrders, uMov);
+    return () => this.cleanup();
+  }
+
+  // ---------- تهيئة البيانات التأسيسية في Firestore ----------
+  async seedInitialData() {
+    if (this.mode === "demo") {
+      this.resetDemoData();
+      return;
+    }
+    const batch = writeBatch(db);
+
+    CATEGORIES.forEach((cat) => {
+      batch.set(doc(db, "categories", cat.id), cat, { merge: true });
+    });
+
+    INITIAL_BRANCHES.forEach((br) => {
+      batch.set(doc(db, "branches", br.id), { ...br, updatedAt: serverTimestamp() }, { merge: true });
+    });
+
+    INITIAL_ITEMS.forEach((item) => {
+      batch.set(doc(db, "items", item.sku), {
+        ...item,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+    });
+
+    await batch.commit();
+  }
+
+  // ---------- الأصناف ----------
+  async saveItem(itemData, isEdit = false) {
+    const cleanSku = String(itemData.sku || "").trim().toUpperCase();
+    const id = isEdit ? itemData.id : (cleanSku || `ITM-${Date.now().toString().slice(-5)}`);
+    const payload = {
+      sku: cleanSku || id,
+      name: String(itemData.name || "").trim(),
+      categoryId: itemData.categoryId,
+      unit: String(itemData.unit || "وحدة").trim(),
+      stock: Number(itemData.stock) || 0,
+      minStock: Number(itemData.minStock) || 0,
+      cost: Number(itemData.cost) || 0,
+      supplier: String(itemData.supplier || "").trim(),
+      step: Number(itemData.step) || 1
+    };
+
+    if (this.mode === "demo") {
+      const idx = this.demoState.items.findIndex((i) => i.id === id);
+      if (idx >= 0) {
+        this.demoState.items[idx] = { ...this.demoState.items[idx], ...payload, id, updatedAt: Date.now() };
+      } else {
+        this.demoState.items.push({ ...payload, id, updatedAt: Date.now() });
+      }
+      this._emitDemo();
+      return id;
+    }
+
+    await setDoc(doc(db, "items", id), {
+      ...payload,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    return id;
+  }
+
+  async deleteItem(itemId) {
+    if (this.mode === "demo") {
+      this.demoState.items = this.demoState.items.filter((i) => i.id !== itemId);
+      this._emitDemo();
+      return;
+    }
+    await deleteDoc(doc(db, "items", itemId));
+  }
+
+  // ---------- استلام بضاعة (IN) أو تسوية جرد (ADJUST) ----------
+  async receiveStock({ itemId, qty, supplier, reference, note, userName }) {
+    const added = Number(qty);
+    if (!Number.isFinite(added) || added <= 0) {
+      throw new Error("الكمية يجب أن تكون أكبر من صفر");
+    }
+
+    if (this.mode === "demo") {
+      const item = this.demoState.items.find((i) => i.id === itemId);
+      if (!item) throw new Error("الصنف غير موجود");
+      const beforeQty = Number(item.stock) || 0;
+      const afterQty = beforeQty + added;
+      item.stock = afterQty;
+      if (supplier) item.supplier = supplier;
+      item.updatedAt = Date.now();
+      this.demoState.movements.unshift({
+        id: `MOV-${Date.now()}`,
+        type: "IN",
+        itemId: item.id,
+        sku: item.sku,
+        itemName: item.name,
+        unit: item.unit,
+        qty: added,
+        beforeQty,
+        afterQty,
+        reference: reference || "توريد مباشر",
+        supplier: supplier || item.supplier || "",
+        note: note || "",
+        userName: userName || "مدير المستودع",
+        createdAt: Date.now()
+      });
+      this._emitDemo();
+      return { beforeQty, afterQty };
+    }
+
+    const itemRef = doc(db, "items", itemId);
+    const movRef = doc(collection(db, "movements"));
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(itemRef);
+      if (!snap.exists()) throw new Error("الصنف غير موجود");
+      const data = snap.data();
+      const beforeQty = Number(data.stock) || 0;
+      const afterQty = beforeQty + added;
+      const updatePayload = { stock: afterQty, updatedAt: serverTimestamp() };
+      if (supplier) updatePayload.supplier = supplier;
+      tx.update(itemRef, updatePayload);
+      tx.set(movRef, {
+        type: "IN",
+        itemId,
+        sku: data.sku || itemId,
+        itemName: data.name,
+        unit: data.unit,
+        qty: added,
+        beforeQty,
+        afterQty,
+        reference: reference || "توريد مباشر",
+        supplier: supplier || data.supplier || "",
+        note: note || "",
+        userName: userName || "مدير المستودع",
+        createdAt: serverTimestamp()
+      });
+      return { beforeQty, afterQty };
+    });
+  }
+
+  async adjustStock({ itemId, newStock, note, userName }) {
+    const target = Number(newStock);
+    if (!Number.isFinite(target) || target < 0) {
+      throw new Error("الرصيد الجديد غير صالح");
+    }
+
+    if (this.mode === "demo") {
+      const item = this.demoState.items.find((i) => i.id === itemId);
+      if (!item) throw new Error("الصنف غير موجود");
+      const beforeQty = Number(item.stock) || 0;
+      const diff = target - beforeQty;
+      item.stock = target;
+      item.updatedAt = Date.now();
+      this.demoState.movements.unshift({
+        id: `MOV-${Date.now()}`,
+        type: "ADJUST",
+        itemId: item.id,
+        sku: item.sku,
+        itemName: item.name,
+        unit: item.unit,
+        qty: diff,
+        beforeQty,
+        afterQty: target,
+        reference: "جرد يدوي",
+        note: note || "تسوية رصيد المخزون",
+        userName: userName || "مدير المستودع",
+        createdAt: Date.now()
+      });
+      this._emitDemo();
+      return;
+    }
+
+    const itemRef = doc(db, "items", itemId);
+    const movRef = doc(collection(db, "movements"));
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(itemRef);
+      if (!snap.exists()) throw new Error("الصنف غير موجود");
+      const data = snap.data();
+      const beforeQty = Number(data.stock) || 0;
+      tx.update(itemRef, { stock: target, updatedAt: serverTimestamp() });
+      tx.set(movRef, {
+        type: "ADJUST",
+        itemId,
+        sku: data.sku || itemId,
+        itemName: data.name,
+        unit: data.unit,
+        qty: target - beforeQty,
+        beforeQty,
+        afterQty: target,
+        reference: "جرد يدوي",
+        note: note || "تسوية رصيد المخزون",
+        userName: userName || "مدير المستودع",
+        createdAt: serverTimestamp()
+      });
+    });
+  }
+
+  // ---------- طلبيات الفروع ----------
+  async createOrder({ branchId, branchName, requestedBy, priority, notes, items }) {
+    if (!items || items.length === 0) {
+      throw new Error("السلة فارغة، أضف صنفاً واحداً على الأقل");
+    }
+
+    const orderNumber = this.mode === "demo"
+      ? `ORD-${this.demoState.orderSeq++}`
+      : `ORD-${String(Date.now()).slice(-4)}`;
+
+    const orderPayload = {
+      orderNumber,
+      branchId,
+      branchName,
+      requestedBy: requestedBy || "مسؤول الفرع",
+      status: "pending",
+      priority: priority || "normal",
+      notes: String(notes || "").trim(),
+      items: items.map((it) => ({
+        itemId: it.itemId,
+        sku: it.sku,
+        name: it.name,
+        unit: it.unit,
+        requestedQty: Number(it.qty) || 1,
+        approvedQty: Number(it.qty) || 1,
+        checked: false
+      }))
+    };
+
+    if (this.mode === "demo") {
+      const newOrder = {
+        id: `${orderNumber}-${Date.now()}`,
+        ...orderPayload,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      this.demoState.orders.unshift(newOrder);
+      this._emitDemo();
+      return newOrder;
+    }
+
+    const docRef = await addDoc(collection(db, "orders"), {
+      ...orderPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    return { id: docRef.id, ...orderPayload };
+  }
+
+  async updateOrderDraft(orderId, { items, status, notes }) {
+    if (this.mode === "demo") {
+      const ord = this.demoState.orders.find((o) => o.id === orderId);
+      if (!ord) throw new Error("الطلبية غير موجودة");
+      if (items) ord.items = items;
+      if (status) ord.status = status;
+      if (notes !== undefined) ord.notes = notes;
+      ord.updatedAt = Date.now();
+      this._emitDemo();
+      return;
+    }
+    const payload = { updatedAt: serverTimestamp() };
+    if (items) payload.items = items;
+    if (status) payload.status = status;
+    if (notes !== undefined) payload.notes = notes;
+    await updateDoc(doc(db, "orders", orderId), payload);
+  }
+
+  async cancelOrder(orderId) {
+    return this.updateOrderDraft(orderId, { status: "cancelled" });
+  }
+
+  // صرف الطلبية وخصم الكميات المعتمدة تلقائياً من المخزون وتسجيل حركات OUT
+  async dispatchOrder(orderId, finalItems, userName) {
+    if (this.mode === "demo") {
+      const ord = this.demoState.orders.find((o) => o.id === orderId);
+      if (!ord) throw new Error("الطلبية غير موجودة");
+      if (ord.status === "dispatched") throw new Error("تم صرف هذه الطلبية مسبقاً");
+
+      finalItems.forEach((line) => {
+        const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
+        if (qtyToDeduct <= 0) return;
+        const item = this.demoState.items.find((i) => i.id === line.itemId);
+        if (!item) return;
+        const beforeQty = Number(item.stock) || 0;
+        const afterQty = Math.max(0, beforeQty - qtyToDeduct);
+        item.stock = afterQty;
+        item.updatedAt = Date.now();
+        this.demoState.movements.unshift({
+          id: `MOV-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          type: "OUT",
+          itemId: item.id,
+          sku: item.sku,
+          itemName: item.name,
+          unit: item.unit,
+          qty: qtyToDeduct,
+          beforeQty,
+          afterQty,
+          reference: ord.orderNumber,
+          branchName: ord.branchName,
+          note: `صرف طلبية ${ord.branchName}`,
+          userName: userName || "مدير المستودع",
+          createdAt: Date.now()
+        });
+      });
+
+      ord.items = finalItems.map((l) => ({ ...l, checked: true }));
+      ord.status = "dispatched";
+      ord.dispatchedAt = Date.now();
+      ord.dispatchedBy = userName || "مدير المستودع";
+      ord.updatedAt = Date.now();
+      this._emitDemo();
+      return;
+    }
+
+    const orderRef = doc(db, "orders", orderId);
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error("الطلبية غير موجودة");
+      const ord = orderSnap.data();
+      if (ord.status === "dispatched") throw new Error("تم صرف هذه الطلبية مسبقاً");
+
+      // قراءة جميع الأصناف أولاً قبل أي كتابة (متطلب Firestore Transactions)
+      const itemRefs = finalItems.map((line) => doc(db, "items", line.itemId));
+      const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
+
+      finalItems.forEach((line, idx) => {
+        const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
+        if (qtyToDeduct <= 0) return;
+        const snap = itemSnaps[idx];
+        if (!snap.exists()) return;
+        const data = snap.data();
+        const beforeQty = Number(data.stock) || 0;
+        const afterQty = Math.max(0, beforeQty - qtyToDeduct);
+
+        tx.update(itemRefs[idx], {
+          stock: afterQty,
+          updatedAt: serverTimestamp()
+        });
+
+        const movRef = doc(collection(db, "movements"));
+        tx.set(movRef, {
+          type: "OUT",
+          itemId: line.itemId,
+          sku: data.sku || line.sku || line.itemId,
+          itemName: data.name || line.name,
+          unit: data.unit || line.unit,
+          qty: qtyToDeduct,
+          beforeQty,
+          afterQty,
+          reference: ord.orderNumber || orderId,
+          branchName: ord.branchName || "",
+          note: `صرف طلبية ${ord.branchName || ""}`,
+          userName: userName || "مدير المستودع",
+          createdAt: serverTimestamp()
+        });
+      });
+
+      tx.update(orderRef, {
+        items: finalItems.map((l) => ({ ...l, checked: true })),
+        status: "dispatched",
+        dispatchedAt: serverTimestamp(),
+        dispatchedBy: userName || "مدير المستودع",
+        updatedAt: serverTimestamp()
+      });
+    });
+  }
+
+  // ---------- الأفرع ----------
+  async saveBranch(branchData, isEdit = false) {
+    const id = isEdit && branchData.id
+      ? branchData.id
+      : `branch-${String(branchData.code || Date.now()).toLowerCase().replace(/[^a-z0-9-]/g, "")}`;
+
+    const payload = {
+      name: String(branchData.name || "").trim(),
+      code: String(branchData.code || "").trim().toUpperCase(),
+      city: String(branchData.city || "الرياض").trim(),
+      phone: String(branchData.phone || "").trim(),
+      manager: String(branchData.manager || "").trim(),
+      active: branchData.active !== false
+    };
+
+    if (this.mode === "demo") {
+      const idx = this.demoState.branches.findIndex((b) => b.id === id);
+      if (idx >= 0) {
+        this.demoState.branches[idx] = { ...this.demoState.branches[idx], ...payload, id };
+      } else {
+        this.demoState.branches.push({ ...payload, id });
+      }
+      this._emitDemo();
+      return id;
+    }
+
+    await setDoc(doc(db, "branches", id), {
+      ...payload,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    return id;
+  }
+
+  async deleteBranch(branchId) {
+    if (this.mode === "demo") {
+      this.demoState.branches = this.demoState.branches.filter((b) => b.id !== branchId);
+      this._emitDemo();
+      return;
+    }
+    await deleteDoc(doc(db, "branches", branchId));
+  }
+}
