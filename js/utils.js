@@ -152,3 +152,66 @@ export function normalizeArabic(text) {
     .replace(/ة/g, "ه")
     .replace(/ى/g, "ي");
 }
+
+// صورة بديلة أنيقة (SVG Data URI) تُعرض عند عدم توفر رابط صورة أو تعطل الرابط (onerror)
+export const FALLBACK_IMAGE_URL =
+  "data:image/svg+xml;charset=UTF-8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" fill="none">
+      <rect width="96" height="96" rx="18" fill="#F3F4F6"/>
+      <path d="M48 26 28 36.5v23L48 70l20-10.5v-23L48 26Z" stroke="#9CA3AF" stroke-width="3" stroke-linejoin="round"/>
+      <path d="m28 36.5 20 10.5 20-10.5M48 47v23" stroke="#9CA3AF" stroke-width="3" stroke-linejoin="round"/>
+      <circle cx="48" cy="47" r="3" fill="#E73841" opacity="0.25"/>
+    </svg>`
+  );
+
+// محلل CSV متوافق مع RFC-4180 (يدعم علامات التنصيص والفواصل داخل الحقول والـ BOM)
+export function parseCsv(text) {
+  const clean = String(text || "").replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    const next = clean[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field.trim());
+      field = "";
+    } else if (ch === "\r" && next === "\n") {
+      row.push(field.trim());
+      if (row.some((cell) => cell !== "")) rows.push(row);
+      row = [];
+      field = "";
+      i++;
+    } else if (ch === "\n" || ch === "\r") {
+      row.push(field.trim());
+      if (row.some((cell) => cell !== "")) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+
+  row.push(field.trim());
+  if (row.some((cell) => cell !== "")) rows.push(row);
+  return rows;
+}
+

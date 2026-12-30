@@ -20,8 +20,19 @@ import {
   showToast,
   exportToCsv,
   normalizeArabic,
-  toMillis
+  toMillis,
+  FALLBACK_IMAGE_URL,
+  parseCsv
 } from "./utils.js";
+
+const GOOGLE_SHEETS_CSV_URL =
+  "https://docs.google.com/spreadsheets/d/1SWNG097OGauyM_775PmX-0JGKY4vQEu4uiZUMWE6IqA/export?format=csv";
+
+function renderItemThumb(item) {
+  const raw = String(item?.imageUrl || "").trim();
+  const src = raw ? raw : FALLBACK_IMAGE_URL;
+  return `<img class="item-thumb" src="${escapeHtml(src)}" alt="${escapeHtml(item?.name || "صنف")}" loading="lazy" onerror="this.onerror=null;this.src='${FALLBACK_IMAGE_URL}';" />`;
+}
 
 const store = new WarehouseStore();
 
@@ -569,10 +580,6 @@ function renderWarehouseOverview() {
         <h1 class="page-title">مرحباً، ${escapeHtml(state.user.displayName || "مدير المستودع")}</h1>
         <p class="page-desc">ملخص سريع لحالة المستودع المركزي وطلبات الأفرع اليوم</p>
       </div>
-      <div class="header-actions">
-        <button type="button" class="btn btn-outline" id="ov-add-item-btn">${icon("plus", 16)} صنف جديد</button>
-        <button type="button" class="btn btn-primary" id="ov-receive-btn">${icon("arrowDownLeft", 16)} استلام بضاعة (IN)</button>
-      </div>
     </div>
 
     ${emptyCatalogBanner}
@@ -671,8 +678,6 @@ function renderWarehouseOverview() {
   `;
 
   document.getElementById("seed-empty-btn")?.addEventListener("click", handleSeedData);
-  document.getElementById("ov-add-item-btn")?.addEventListener("click", () => openItemModal(null));
-  document.getElementById("ov-receive-btn")?.addEventListener("click", () => openReceiveModal(null));
 
   els.mainContent.querySelectorAll("[data-jump]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -723,6 +728,7 @@ function renderWarehouseInventory() {
         <p class="page-desc">الأصناف مجمّعة حسب التصنيف لسهولة التصفح والوصول السريع</p>
       </div>
       <div class="header-actions">
+        <button type="button" class="btn btn-outline" id="sync-products-btn">${icon("refresh", 16)} تحديث المنتجات</button>
         <button type="button" class="btn btn-outline btn-sm hide-mobile" id="export-inv-btn">${icon("download", 15)} تصدير CSV</button>
         <button type="button" class="btn btn-outline" id="add-item-btn">${icon("plus", 16)} صنف جديد</button>
         <button type="button" class="btn btn-primary" id="receive-btn">${icon("arrowDownLeft", 16)} استلام بضاعة</button>
@@ -792,6 +798,7 @@ function renderWarehouseInventory() {
                         const st = getStockState(item);
                         return `
                           <div class="item-row">
+                            ${renderItemThumb(item)}
                             <div class="item-info">
                               <div class="item-name-line">
                                 <span class="item-name">${escapeHtml(item.name)}</span>
@@ -873,6 +880,7 @@ function renderWarehouseInventory() {
     renderWarehouseInventory();
   });
 
+  document.getElementById("sync-products-btn")?.addEventListener("click", (e) => handleSyncProductsFromSheet(e.currentTarget));
   document.getElementById("add-item-btn")?.addEventListener("click", () => openItemModal(null));
   document.getElementById("receive-btn")?.addEventListener("click", () => openReceiveModal(null));
   document.getElementById("export-inv-btn")?.addEventListener("click", () => {
@@ -1186,7 +1194,6 @@ function renderWarehouseMovements() {
       </div>
       <div class="header-actions">
         <button type="button" class="btn btn-outline btn-sm" id="export-mov-btn">${icon("download", 15)} تصدير CSV</button>
-        <button type="button" class="btn btn-primary" id="mov-receive-btn">${icon("arrowDownLeft", 16)} استلام بضاعة</button>
       </div>
     </div>
 
@@ -1254,7 +1261,6 @@ function renderWarehouseMovements() {
     });
   });
 
-  document.getElementById("mov-receive-btn")?.addEventListener("click", () => openReceiveModal(null));
   document.getElementById("export-mov-btn")?.addEventListener("click", () => {
     const headers = ["النوع", "الصنف", "SKU", "الكمية", "قبل", "بعد", "المرجع", "ملاحظة", "التاريخ"];
     const rows = filtered.map((m) => [
@@ -1328,6 +1334,41 @@ async function handleSeedData() {
   } catch (err) {
     console.error(err);
     showToast(err.message || "تعذر تهيئة البيانات — تحقق من صلاحيات Firestore", "error");
+  }
+}
+
+async function handleSyncProductsFromSheet(btn) {
+  if (!btn) return;
+  const originalHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `${icon("refresh", 16)} جاري التحديث...`;
+
+  try {
+    const res = await fetch(GOOGLE_SHEETS_CSV_URL, { cache: "no-store" });
+    if (!res.ok) {
+      throw new Error(`تعذر جلب الملف (HTTP ${res.status})`);
+    }
+    const csvText = await res.text();
+    const rows = parseCsv(csvText);
+    const { added, updated, skipped } = await store.syncItemsFromCsv(
+      rows,
+      state.items,
+      state.categories
+    );
+
+    const summary = [`${added} جديد`, `${updated} محدّث`];
+    if (skipped > 0) summary.push(`${skipped} متجاهل`);
+    showToast(`تم تحديث المنتجات بنجاح (${summary.join("، ")})`, "success", 4200);
+  } catch (err) {
+    console.error("Google Sheets CSV sync error:", err);
+    showToast(
+      err?.message || "تعذر تحديث المنتجات من Google Sheets. تأكد من مشاركة الملف للعرض.",
+      "error",
+      4500
+    );
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = originalHtml;
   }
 }
 
@@ -1407,6 +1448,7 @@ function renderBranchCatalog() {
                         const st = getStockState(item);
                         return `
                           <div class="item-row ${qty > 0 ? "in-cart" : ""}" data-br-item="${escapeHtml(item.id)}">
+                            ${renderItemThumb(item)}
                             <div class="item-info">
                               <div class="item-name-line">
                                 <span class="item-name">${escapeHtml(item.name)}</span>

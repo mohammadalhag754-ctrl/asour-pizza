@@ -25,7 +25,7 @@ import {
   buildDemoOrders,
   buildDemoMovements
 } from "./seed-data.js";
-import { toMillis } from "./utils.js";
+import { toMillis, normalizeArabic } from "./utils.js";
 
 const DEMO_STORAGE_KEY = "pizza_warehouse_demo_v1";
 
@@ -245,6 +245,154 @@ export class WarehouseStore {
       return;
     }
     await deleteDoc(doc(db, "items", itemId));
+  }
+
+  // ---------- مزامنة المنتجات من Google Sheets CSV ----------
+  // القواعد:
+  // - الأصناف الجديدة تُضاف برصيد 0 (stock: 0 و stockQty: 0)
+  // - الأصناف الموجودة تُحدَّث حسب الكود (sku) بدون لمس أو تصفير stock / stockQty
+  async syncItemsFromCsv(csvRows, existingItems = [], existingCategories = []) {
+    if (!Array.isArray(csvRows) || csvRows.length < 2) {
+      throw new Error("الملف فارغ أو لا يحتوي على صفوف بيانات");
+    }
+
+    // بناء فهرس التصنيفات الحالية بالاسم الموحّد
+    const catByNormName = new Map();
+    const allCats = existingCategories.length ? [...existingCategories] : [...CATEGORIES];
+    let maxCatOrder = allCats.reduce((m, c) => Math.max(m, Number(c.order) || 0), 0);
+    allCats.forEach((c) => {
+      catByNormName.set(normalizeArabic(c.name), c);
+      catByNormName.set(normalizeArabic(c.id), c);
+    });
+
+    const newCategories = [];
+    const resolveCategoryId = (rawCatName) => {
+      const cleanName = String(rawCatName || "").trim() || "عام";
+      const key = normalizeArabic(cleanName);
+      if (catByNormName.has(key)) return catByNormName.get(key).id;
+
+      // إنشاء تصنيف جديد تلقائياً إذا لم يكن موجوداً
+      const slug =
+        cleanName
+          .toLowerCase()
+          .replace(/[^\u0600-\u06FFa-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || `cat-${Date.now().toString(36)}`;
+      const catId = `cat-${slug}`;
+      const newCat = { id: catId, name: cleanName, icon: "package", order: ++maxCatOrder };
+      catByNormName.set(key, newCat);
+      newCategories.push(newCat);
+      return catId;
+    };
+
+    // فهرسة الأصناف الموجودة حسب sku (بحروف كبيرة وبدون مسافات)
+    const itemBySku = new Map();
+    const sourceItems = this.mode === "demo" ? (this.demoState?.items || []) : existingItems;
+    sourceItems.forEach((it) => {
+      const skuKey = String(it.sku || it.id || "").trim().toUpperCase();
+      if (skuKey) itemBySku.set(skuKey, it);
+    });
+
+    // تخطي الصف الأول (العناوين: الكود, اسم الصنف, التصنيف, الوحدة, رابط الصورة)
+    const dataRows = csvRows.slice(1);
+    const toCreate = [];
+    const toUpdate = [];
+    let skipped = 0;
+
+    dataRows.forEach((cols) => {
+      const sku = String(cols[0] || "").trim().toUpperCase();
+      const name = String(cols[1] || "").trim();
+      const categoryName = String(cols[2] || "").trim();
+      const unit = String(cols[3] || "").trim() || "وحدة";
+      const imageUrl = String(cols[4] || "").trim();
+
+      if (!sku || !name) {
+        skipped++;
+        return;
+      }
+
+      const categoryId = resolveCategoryId(categoryName);
+      const existing = itemBySku.get(sku);
+
+      if (existing) {
+        toUpdate.push({
+          id: existing.id || sku,
+          payload: { sku, name, categoryId, unit, imageUrl }
+        });
+      } else {
+        const created = {
+          id: sku,
+          sku,
+          name,
+          categoryId,
+          unit,
+          imageUrl,
+          stock: 0,
+          stockQty: 0,
+          minStock: 0,
+          cost: 0,
+          supplier: "",
+          step: 1
+        };
+        itemBySku.set(sku, created);
+        toCreate.push(created);
+      }
+    });
+
+    if (this.mode === "demo") {
+      if (newCategories.length) {
+        this.demoState.categories.push(...newCategories);
+      }
+      toUpdate.forEach(({ id, payload }) => {
+        const idx = this.demoState.items.findIndex((i) => i.id === id);
+        if (idx >= 0) {
+          // الحفاظ الكامل على stock / stockQty وعدم لمسهما
+          this.demoState.items[idx] = {
+            ...this.demoState.items[idx],
+            ...payload,
+            updatedAt: Date.now()
+          };
+        }
+      });
+      toCreate.forEach((item) => {
+        this.demoState.items.push({ ...item, updatedAt: Date.now() });
+      });
+      this._emitDemo();
+      return { added: toCreate.length, updated: toUpdate.length, skipped };
+    }
+
+    // Firestore: الكتابة على دفعات (أقل من حد 500 عملية لكل batch)
+    const ops = [];
+    newCategories.forEach((cat) => {
+      ops.push({ type: "set", ref: doc(db, "categories", cat.id), data: cat });
+    });
+    toUpdate.forEach(({ id, payload }) => {
+      // updateDoc لا يلمس stock أو stockQty إطلاقاً
+      ops.push({
+        type: "update",
+        ref: doc(db, "items", id),
+        data: { ...payload, updatedAt: serverTimestamp() }
+      });
+    });
+    toCreate.forEach((item) => {
+      const { id, ...rest } = item;
+      ops.push({
+        type: "set",
+        ref: doc(db, "items", id),
+        data: { ...rest, updatedAt: serverTimestamp() }
+      });
+    });
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      ops.slice(i, i + CHUNK_SIZE).forEach((op) => {
+        if (op.type === "update") batch.update(op.ref, op.data);
+        else batch.set(op.ref, op.data, { merge: true });
+      });
+      await batch.commit();
+    }
+
+    return { added: toCreate.length, updated: toUpdate.length, skipped };
   }
 
   // ---------- استلام بضاعة (IN) أو تسوية جرد (ADJUST) ----------

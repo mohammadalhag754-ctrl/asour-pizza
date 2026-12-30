@@ -989,6 +989,16 @@ button.kpi-card:hover {
   background: #FFFCF2;
 }
 
+.item-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: cover;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-soft);
+  flex-shrink: 0;
+}
+
 .item-info {
   min-width: 0;
   flex: 1;
