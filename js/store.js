@@ -204,21 +204,22 @@ export class WarehouseStore {
     };
 
     removed += await deleteCollectionDocs("items");
-    removed += await deleteCollectionDocs("products");
     await deleteCollectionDocs("categories");
     return removed;
   }
 
   // ---------- الأصناف ----------
   async saveItem(itemData, isEdit = false) {
-    const cleanSku = String(itemData.sku || "").trim().toUpperCase();
+    const cleanSku = String(itemData.sku || "").trim().toUpperCase().replace(/\//g, "-");
     const id = isEdit ? itemData.id : (cleanSku || `ITM-${Date.now().toString().slice(-5)}`);
+    const stockVal = Number(itemData.stockQty ?? itemData.stock) || 0;
     const payload = {
       sku: cleanSku || id,
       name: String(itemData.name || "").trim(),
       categoryId: itemData.categoryId,
       unit: String(itemData.unit || "وحدة").trim(),
-      stock: Number(itemData.stock) || 0,
+      stock: stockVal,
+      stockQty: stockVal,
       minStock: Number(itemData.minStock) || 0,
       cost: Number(itemData.cost) || 0,
       supplier: String(itemData.supplier || "").trim(),
@@ -304,7 +305,7 @@ export class WarehouseStore {
     let skipped = 0;
 
     dataRows.forEach((cols) => {
-      const sku = String(cols[0] || "").trim().toUpperCase();
+      const sku = String(cols[0] || "").trim().toUpperCase().replace(/\//g, "-");
       const name = String(cols[1] || "").trim();
       const categoryName = String(cols[2] || "").trim();
       const unit = String(cols[3] || "").trim() || "وحدة";
@@ -410,9 +411,10 @@ export class WarehouseStore {
     if (this.mode === "demo") {
       const item = this.demoState.items.find((i) => i.id === itemId);
       if (!item) throw new Error("الصنف غير موجود");
-      const beforeQty = Number(item.stock) || 0;
+      const beforeQty = Number(item.stockQty ?? item.stock) || 0;
       const afterQty = beforeQty + added;
       item.stock = afterQty;
+      item.stockQty = afterQty;
       if (supplier) item.supplier = supplier;
       item.updatedAt = Date.now();
       this.demoState.movements.unshift({
@@ -441,9 +443,9 @@ export class WarehouseStore {
       const snap = await tx.get(itemRef);
       if (!snap.exists()) throw new Error("الصنف غير موجود");
       const data = snap.data();
-      const beforeQty = Number(data.stock) || 0;
+      const beforeQty = Number(data.stockQty ?? data.stock) || 0;
       const afterQty = beforeQty + added;
-      const updatePayload = { stock: afterQty, updatedAt: serverTimestamp() };
+      const updatePayload = { stock: afterQty, stockQty: afterQty, updatedAt: serverTimestamp() };
       if (supplier) updatePayload.supplier = supplier;
       tx.update(itemRef, updatePayload);
       tx.set(movRef, {
@@ -474,9 +476,10 @@ export class WarehouseStore {
     if (this.mode === "demo") {
       const item = this.demoState.items.find((i) => i.id === itemId);
       if (!item) throw new Error("الصنف غير موجود");
-      const beforeQty = Number(item.stock) || 0;
+      const beforeQty = Number(item.stockQty ?? item.stock) || 0;
       const diff = target - beforeQty;
       item.stock = target;
+      item.stockQty = target;
       item.updatedAt = Date.now();
       this.demoState.movements.unshift({
         id: `MOV-${Date.now()}`,
@@ -503,8 +506,8 @@ export class WarehouseStore {
       const snap = await tx.get(itemRef);
       if (!snap.exists()) throw new Error("الصنف غير موجود");
       const data = snap.data();
-      const beforeQty = Number(data.stock) || 0;
-      tx.update(itemRef, { stock: target, updatedAt: serverTimestamp() });
+      const beforeQty = Number(data.stockQty ?? data.stock) || 0;
+      tx.update(itemRef, { stock: target, stockQty: target, updatedAt: serverTimestamp() });
       tx.set(movRef, {
         type: "ADJUST",
         itemId,
@@ -600,14 +603,27 @@ export class WarehouseStore {
       if (!ord) throw new Error("الطلبية غير موجودة");
       if (ord.status === "dispatched") throw new Error("تم صرف هذه الطلبية مسبقاً");
 
+      // التحقق من توفر الرصيد قبل أي خصم
+      for (const line of finalItems) {
+        const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
+        if (qtyToDeduct <= 0) continue;
+        const item = this.demoState.items.find((i) => i.id === line.itemId);
+        if (!item) throw new Error(`الصنف "${line.name}" غير موجود في المخزون`);
+        const avail = Number(item.stockQty ?? item.stock) || 0;
+        if (qtyToDeduct > avail) {
+          throw new Error(`الرصيد غير كافٍ للصنف "${item.name}" — المتاح: ${avail}، المطلوب صرفه: ${qtyToDeduct}`);
+        }
+      }
+
       finalItems.forEach((line) => {
         const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
         if (qtyToDeduct <= 0) return;
         const item = this.demoState.items.find((i) => i.id === line.itemId);
         if (!item) return;
-        const beforeQty = Number(item.stock) || 0;
-        const afterQty = Math.max(0, beforeQty - qtyToDeduct);
+        const beforeQty = Number(item.stockQty ?? item.stock) || 0;
+        const afterQty = beforeQty - qtyToDeduct;
         item.stock = afterQty;
+        item.stockQty = afterQty;
         item.updatedAt = Date.now();
         this.demoState.movements.unshift({
           id: `MOV-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -647,17 +663,32 @@ export class WarehouseStore {
       const itemRefs = finalItems.map((line) => doc(db, "items", line.itemId));
       const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
 
+      // التحقق اللحظي من توفر الرصيد لجميع الأصناف قبل أي خصم
       finalItems.forEach((line, idx) => {
         const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
         if (qtyToDeduct <= 0) return;
         const snap = itemSnaps[idx];
-        if (!snap.exists()) return;
+        if (!snap.exists()) {
+          throw new Error(`الصنف "${line.name}" غير موجود في المخزون`);
+        }
         const data = snap.data();
-        const beforeQty = Number(data.stock) || 0;
-        const afterQty = Math.max(0, beforeQty - qtyToDeduct);
+        const avail = Number(data.stockQty ?? data.stock) || 0;
+        if (qtyToDeduct > avail) {
+          throw new Error(`الرصيد غير كافٍ للصنف "${data.name || line.name}" — المتاح: ${avail}، المطلوب صرفه: ${qtyToDeduct}`);
+        }
+      });
+
+      finalItems.forEach((line, idx) => {
+        const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
+        if (qtyToDeduct <= 0) return;
+        const snap = itemSnaps[idx];
+        const data = snap.data();
+        const beforeQty = Number(data.stockQty ?? data.stock) || 0;
+        const afterQty = beforeQty - qtyToDeduct;
 
         tx.update(itemRefs[idx], {
           stock: afterQty,
+          stockQty: afterQty,
           updatedAt: serverTimestamp()
         });
 

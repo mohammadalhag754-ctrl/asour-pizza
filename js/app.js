@@ -369,6 +369,17 @@ els.logoutBtn.addEventListener("click", async () => {
   await signOut(auth);
 });
 
+const ADMIN_EMAILS = ["mhm021@warehouse.com"];
+const KNOWN_BRANCH_EMAILS = {
+  "osm022@warehouse.com": { branchId: "branch-osm022", branchName: "فرع osm022" },
+  "sam01@warehouse.com": { branchId: "branch-sam01", branchName: "فرع sam01" }
+};
+
+function resolveRoleFromEmail(rawEmail) {
+  const email = String(rawEmail || "").toLowerCase().trim();
+  return ADMIN_EMAILS.includes(email) ? "warehouse" : "branch";
+}
+
 onAuthStateChanged(auth, async (fbUser) => {
   if (!fbUser) {
     if (state.user?.isDemo) return; // حافظ على الوضع التجريبي النشط
@@ -379,6 +390,10 @@ onAuthStateChanged(auth, async (fbUser) => {
   }
 
   store.setMode("firebase");
+  const normalizedEmail = String(fbUser.email || "").toLowerCase().trim();
+  const role = resolveRoleFromEmail(normalizedEmail);
+  const knownBranch = KNOWN_BRANCH_EMAILS[normalizedEmail] || null;
+
   let profile = null;
   try {
     profile = await store.getUserProfile(fbUser.uid);
@@ -386,33 +401,25 @@ onAuthStateChanged(auth, async (fbUser) => {
     console.warn("Could not read user profile:", err);
   }
 
-  if (profile) {
-    state.user = {
-      uid: fbUser.uid,
-      email: fbUser.email,
-      displayName: profile.displayName || fbUser.displayName || fbUser.email.split("@")[0],
-      role: profile.role === "branch" ? "branch" : "warehouse",
-      branchId: profile.branchId || "",
-      branchName: profile.branchName || "",
-      isDemo: false
-    };
-    state.activeView = state.user.role === "branch" ? "catalog" : "overview";
-    startSubscriptions();
-    showAppShell();
-  } else {
-    // مستخدم جديد بدون ملف صلاحيات في Firestore -> نهيئه كمدير مستودع مع خيار اختيار الدور
-    state.user = {
-      uid: fbUser.uid,
-      email: fbUser.email,
-      displayName: fbUser.displayName || fbUser.email.split("@")[0],
-      role: "warehouse",
-      isDemo: false
-    };
-    state.activeView = "overview";
-    startSubscriptions();
-    showAppShell();
-    openRoleSetupModal(fbUser);
-  }
+  const branchId = role === "branch"
+    ? (profile?.branchId || knownBranch?.branchId || normalizedEmail.split("@")[0] || "branch-default")
+    : "";
+  const branchName = role === "branch"
+    ? (profile?.branchName || knownBranch?.branchName || `فرع ${normalizedEmail.split("@")[0]}`)
+    : "";
+
+  state.user = {
+    uid: fbUser.uid,
+    email: normalizedEmail,
+    displayName: profile?.displayName || fbUser.displayName || (role === "warehouse" ? "مدير المستودع" : branchName),
+    role,
+    branchId,
+    branchName,
+    isDemo: false
+  };
+  state.activeView = role === "branch" ? "catalog" : "overview";
+  startSubscriptions();
+  showAppShell();
 });
 
 function openRoleSetupModal(fbUser) {
@@ -1324,7 +1331,7 @@ function renderBranchesView() {
 async function handleClearOldItems() {
   const msg = state.user?.isDemo
     ? "سيتم مسح جميع الأصناف والتصنيفات الحالية من المتصفح تمهيداً لجلب أصناف Google Sheets. متابعة؟"
-    : "سيتم حذف جميع الأصناف القديمة من مجموعتي items و products في Firestore (لا تتأثر الطلبيات السابقة). هل أنت متأكد؟";
+    : "سيتم حذف جميع الأصناف القديمة من مجموعتي items والتصنيفات في Firestore (لا تتأثر الطلبيات السابقة). هل أنت متأكد؟";
   if (!confirm(msg)) return;
   try {
     const count = await store.clearAllItems();
