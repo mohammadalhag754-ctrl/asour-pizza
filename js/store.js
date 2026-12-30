@@ -18,23 +18,23 @@ import {
   runTransaction,
   serverTimestamp
 } from "../firebase-config.js";
-import {
-  CATEGORIES,
-  INITIAL_BRANCHES,
-  INITIAL_ITEMS,
-  buildDemoOrders,
-  buildDemoMovements
-} from "./seed-data.js";
 import { toMillis, normalizeArabic } from "./utils.js";
 
-const DEMO_STORAGE_KEY = "pizza_warehouse_demo_v1";
+const DEMO_STORAGE_KEY = "pizza_warehouse_demo_v2";
+
+const DEFAULT_BRANCHES = [
+  { id: "branch-olaya", name: "فرع العليا", code: "BR-01", city: "الرياض", phone: "0501234501", manager: "خالد العتيبي", active: true },
+  { id: "branch-malqa", name: "فرع الملقا", code: "BR-02", city: "الرياض", phone: "0501234502", manager: "سارة الدوسري", active: true },
+  { id: "branch-narjis", name: "فرع النرجس", code: "BR-03", city: "الرياض", phone: "0501234503", manager: "فهد الشمري", active: true },
+  { id: "branch-hittin", name: "فرع حطين", code: "BR-04", city: "الرياض", phone: "0501234504", manager: "أحمد الحربي", active: true }
+];
 
 function loadDemoState() {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      if (parsed && Array.isArray(parsed.items)) {
         return parsed;
       }
     }
@@ -42,12 +42,12 @@ function loadDemoState() {
     // ignore storage read error
   }
   const initial = {
-    categories: [...CATEGORIES],
-    branches: [...INITIAL_BRANCHES],
-    items: INITIAL_ITEMS.map((item) => ({ ...item, id: item.sku, updatedAt: Date.now() })),
-    orders: buildDemoOrders(),
-    movements: buildDemoMovements(),
-    orderSeq: 105
+    categories: [],
+    branches: [...DEFAULT_BRANCHES],
+    items: [],
+    orders: [],
+    movements: [],
+    orderSeq: 101
   };
   saveDemoState(initial);
   return initial;
@@ -145,11 +145,7 @@ export class WarehouseStore {
 
     const uCats = onSnapshot(collection(db, "categories"), (snap) => {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (list.length === 0) {
-        onCategories([...CATEGORIES]);
-      } else {
-        onCategories(list.sort((a, b) => (a.order || 0) - (b.order || 0)));
-      }
+      onCategories(list.sort((a, b) => (a.order || 0) - (b.order || 0)));
     }, safeErr("categories"));
 
     const uItems = onSnapshot(collection(db, "items"), (snap) => {
@@ -178,30 +174,39 @@ export class WarehouseStore {
     return () => this.cleanup();
   }
 
-  // ---------- تهيئة البيانات التأسيسية في Firestore ----------
-  async seedInitialData() {
+  // ---------- مسح الأصناف التجريبية/القديمة (items & products) ----------
+  async clearAllItems() {
     if (this.mode === "demo") {
-      this.resetDemoData();
-      return;
+      const removed = this.demoState.items.length;
+      this.demoState.items = [];
+      this.demoState.categories = [];
+      this._emitDemo();
+      return removed;
     }
-    const batch = writeBatch(db);
 
-    CATEGORIES.forEach((cat) => {
-      batch.set(doc(db, "categories", cat.id), cat, { merge: true });
-    });
+    let removed = 0;
+    const deleteCollectionDocs = async (colName) => {
+      try {
+        const snap = await getDocs(collection(db, colName));
+        if (snap.empty) return 0;
+        const docs = snap.docs;
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          docs.slice(i, i + CHUNK_SIZE).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+        return docs.length;
+      } catch (err) {
+        console.warn(`Could not clear collection ${colName}:`, err);
+        return 0;
+      }
+    };
 
-    INITIAL_BRANCHES.forEach((br) => {
-      batch.set(doc(db, "branches", br.id), { ...br, updatedAt: serverTimestamp() }, { merge: true });
-    });
-
-    INITIAL_ITEMS.forEach((item) => {
-      batch.set(doc(db, "items", item.sku), {
-        ...item,
-        updatedAt: serverTimestamp()
-      }, { merge: true });
-    });
-
-    await batch.commit();
+    removed += await deleteCollectionDocs("items");
+    removed += await deleteCollectionDocs("products");
+    await deleteCollectionDocs("categories");
+    return removed;
   }
 
   // ---------- الأصناف ----------
@@ -258,7 +263,7 @@ export class WarehouseStore {
 
     // بناء فهرس التصنيفات الحالية بالاسم الموحّد
     const catByNormName = new Map();
-    const allCats = existingCategories.length ? [...existingCategories] : [...CATEGORIES];
+    const allCats = [...existingCategories];
     let maxCatOrder = allCats.reduce((m, c) => Math.max(m, Number(c.order) || 0), 0);
     allCats.forEach((c) => {
       catByNormName.set(normalizeArabic(c.name), c);

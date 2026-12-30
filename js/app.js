@@ -563,11 +563,11 @@ function renderWarehouseOverview() {
     ? `
       <div class="surface-section">
         <div class="empty-state">
-          <div class="empty-icon">${icon("database", 24)}</div>
-          <h3>قاعدة البيانات فارغة حالياً</h3>
-          <p>يمكنك تهيئة كتالوج المستودع بضغطة واحدة (50 صنفاً واقعياً في 7 تصنيفات + 4 أفرع).</p>
-          <button type="button" class="btn btn-primary" id="seed-empty-btn">
-            ${icon("plus", 16)} تهيئة البيانات التأسيسية
+          <div class="empty-icon">${icon("refresh", 24)}</div>
+          <h3>لا توجد أصناف في المخزون حالياً</h3>
+          <p>اسحب قائمة الأصناف الحقيقية مباشرة من Google Sheets عبر زر "تحديث المنتجات" في تبويب المخزون.</p>
+          <button type="button" class="btn btn-primary" data-jump="inventory">
+            ${icon("package", 16)} الانتقال إلى المخزون
           </button>
         </div>
       </div>
@@ -676,8 +676,6 @@ function renderWarehouseOverview() {
       </section>
     </div>
   `;
-
-  document.getElementById("seed-empty-btn")?.addEventListener("click", handleSeedData);
 
   els.mainContent.querySelectorAll("[data-jump]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -1283,8 +1281,8 @@ function renderBranchesView() {
         <p class="page-desc">إدارة فروع سلسلة المطاعم وتهيئة بيانات المستودع</p>
       </div>
       <div class="header-actions">
-        <button type="button" class="btn btn-outline" id="seed-data-btn">
-          ${icon("database", 15)} ${state.user?.isDemo ? "إعادة ضبط البيانات التجريبية" : "تهيئة 50 صنفاً في Firestore"}
+        <button type="button" class="btn btn-danger-soft btn-sm" id="clear-items-btn">
+          ${icon("trash", 15)} مسح الأصناف التجريبية القديمة
         </button>
         <button type="button" class="btn btn-primary" id="add-branch-btn">${icon("plus", 16)} فرع جديد</button>
       </div>
@@ -1314,7 +1312,7 @@ function renderBranchesView() {
   `;
 
   document.getElementById("add-branch-btn")?.addEventListener("click", () => openBranchModal(null));
-  document.getElementById("seed-data-btn")?.addEventListener("click", handleSeedData);
+  document.getElementById("clear-items-btn")?.addEventListener("click", handleClearOldItems);
   els.mainContent.querySelectorAll("[data-edit-branch]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const br = state.branches.find((b) => b.id === btn.dataset.editBranch);
@@ -1323,17 +1321,17 @@ function renderBranchesView() {
   });
 }
 
-async function handleSeedData() {
+async function handleClearOldItems() {
   const msg = state.user?.isDemo
-    ? "هل تريد إعادة ضبط البيانات التجريبية للحالة الأولية؟"
-    : "سيتم إضافة 7 تصنيفات و50 صنفاً و4 أفرع إلى قاعدة بيانات Firestore. متابعة؟";
+    ? "سيتم مسح جميع الأصناف والتصنيفات الحالية من المتصفح تمهيداً لجلب أصناف Google Sheets. متابعة؟"
+    : "سيتم حذف جميع الأصناف القديمة من مجموعتي items و products في Firestore (لا تتأثر الطلبيات السابقة). هل أنت متأكد؟";
   if (!confirm(msg)) return;
   try {
-    await store.seedInitialData();
-    showToast("تمت تهيئة البيانات بنجاح!", "success");
+    const count = await store.clearAllItems();
+    showToast(`تم مسح الأصناف القديمة بنجاح (${count} سجل)`, "success");
   } catch (err) {
     console.error(err);
-    showToast(err.message || "تعذر تهيئة البيانات — تحقق من صلاحيات Firestore", "error");
+    showToast(err.message || "تعذر مسح الأصناف القديمة", "error");
   }
 }
 
