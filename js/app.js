@@ -904,11 +904,26 @@ function matchesOrderFilter(ord, filter) {
   return ord.status === filter;
 }
 
+function isOrderFinished(ord) {
+  return ord?.status === "dispatched" || ord?.status === "ready_for_delivery";
+}
+
+function shouldShowUrgentBadge(ord) {
+  return ord?.priority === "urgent" && !isOrderFinished(ord) && ord?.status !== "cancelled";
+}
+
+function getOrderDisplayStatusMeta(ord) {
+  if (!isOrderFinished(ord) && isOrderShortage(ord)) {
+    return { label: "ناقص (متبقي)", badgeClass: "badge-danger" };
+  }
+  return getOrderStatusMeta(ord?.status);
+}
+
 function getOrderAccentClass(ord) {
   if (ord.status === "cancelled") return "is-cancelled";
+  if (isOrderFinished(ord)) return "is-done";
   if (ord.priority === "urgent" || isOrderShortage(ord)) return "is-danger";
   if (ord.status === "preparing") return "is-preparing";
-  if (ord.status === "ready_for_delivery" || ord.status === "dispatched") return "is-done";
   return "is-pending";
 }
 
@@ -1029,7 +1044,7 @@ function renderOrderProgressHtml(ord) {
 }
 
 function renderOrderCardInnerHtml(ord, isNestedChild = false) {
-  const st = getOrderStatusMeta(ord.status);
+  const st = getOrderDisplayStatusMeta(ord);
   const items = ord.items || [];
   const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
   const isChild = isBackorderChildOrder(ord);
@@ -1052,7 +1067,7 @@ function renderOrderCardInnerHtml(ord, isNestedChild = false) {
           ${childBadge}
         </div>
         <div class="order-card-badges">
-          ${ord.priority === "urgent" ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
+          ${shouldShowUrgentBadge(ord) ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
           <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
         </div>
       </div>
@@ -1066,7 +1081,7 @@ function renderOrderCardInnerHtml(ord, isNestedChild = false) {
 }
 
 function renderNestedChildOrderHtml(child) {
-  const st = getOrderStatusMeta(child.status);
+  const st = getOrderDisplayStatusMeta(child);
   const items = child.items || [];
   const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
   const orderNumText = `#${escapeHtml(child.orderNumber || child.id.slice(-5))}`;
@@ -1105,7 +1120,7 @@ function renderOrderCardHtml(ord, children = []) {
 }
 
 function renderOrderRowHtml(ord) {
-  const st = getOrderStatusMeta(ord.status);
+  const st = getOrderDisplayStatusMeta(ord);
   const items = ord.items || [];
   const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
   const isChild = isBackorderChildOrder(ord);
@@ -1125,7 +1140,7 @@ function renderOrderRowHtml(ord) {
         </div>
       </div>
       <div class="order-row-end">
-        ${ord.priority === "urgent" ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
+        ${shouldShowUrgentBadge(ord) ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
         <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
         <span style="color:var(--ink-faint);display:flex;">${icon("chevronLeft", 18)}</span>
       </div>
@@ -1162,7 +1177,7 @@ function renderOrderDrawerContent(ord) {
     ord.status === "ready_for_delivery" ||
     ord.status === "cancelled" ||
     !isWarehouse;
-  const st = getOrderStatusMeta(ord.status);
+  const st = getOrderDisplayStatusMeta(ord);
   const draft = state.activeOrderDraft || [];
   const checkedCount = draft.filter((i) => i.checked).length;
   const pct = draft.length ? Math.round((checkedCount / draft.length) * 100) : 0;
@@ -1194,7 +1209,7 @@ function renderOrderDrawerContent(ord) {
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         <span class="badge ${st.badgeClass}">${st.label}</span>
         ${ord.hasBackorder && effectiveRemaining > 0 ? `<span class="badge badge-info">متبقي: ${formatNumber(effectiveRemaining)}</span>` : ""}
-        ${ord.priority === "urgent" ? `<span class="badge badge-danger">أولوية عاجلة</span>` : ""}
+        ${shouldShowUrgentBadge(ord) ? `<span class="badge badge-danger">أولوية عاجلة</span>` : ""}
       </div>
       <button type="button" class="btn btn-outline btn-sm no-print" id="print-order-btn">
         ${icon("printer", 15)} طباعة الإذن
