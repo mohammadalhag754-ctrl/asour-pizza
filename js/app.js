@@ -862,20 +862,81 @@ function renderWarehouseInventory() {
 }
 
 // ============================================================================
+// أدوات مساعدة للطلبيات والفلاتر (فصل قيد التجهيز عن الناقص ودمج الملحق)
+// ============================================================================
+function isBackorderChildOrder(ord) {
+  return Boolean(ord?.parentOrderId) || /-B\d*$/i.test(String(ord?.orderNumber || ""));
+}
+
+function getOrderRemainingQty(ord) {
+  const topRemaining = Number(ord?.remainingQtyTotal) || 0;
+  if (topRemaining > 0) return topRemaining;
+  return (ord?.items || []).reduce((sum, i) => sum + Math.max(0, Number(i.remainingQty) || 0), 0);
+}
+
+function isOrderShortage(ord) {
+  if (!ord) return false;
+  if (ord.status === "cancelled" || ord.status === "dispatched") return false;
+  if (ord.status === "partial_backorder") return true;
+  if (getOrderRemainingQty(ord) > 0) return true;
+  if (isBackorderChildOrder(ord)) return true;
+  return false;
+}
+
+function matchesOrderFilter(ord, filter) {
+  if (filter === "all") return true;
+  if (filter === "partial_backorder") return isOrderShortage(ord);
+  if (filter === "preparing") return ord.status === "preparing" && !isOrderShortage(ord);
+  return ord.status === filter;
+}
+
+function getOrderAccentClass(ord) {
+  if (ord.status === "cancelled") return "is-cancelled";
+  if (ord.priority === "urgent" || isOrderShortage(ord)) return "is-danger";
+  if (ord.status === "preparing") return "is-preparing";
+  if (ord.status === "ready_for_delivery" || ord.status === "dispatched") return "is-done";
+  return "is-pending";
+}
+
+function groupOrdersForDisplay(orderList) {
+  const visibleIds = new Set(orderList.map((o) => o.id));
+  const childrenByParent = new Map();
+
+  orderList.forEach((ord) => {
+    if (ord.parentOrderId && visibleIds.has(ord.parentOrderId)) {
+      const list = childrenByParent.get(ord.parentOrderId) || [];
+      list.push(ord);
+      childrenByParent.set(ord.parentOrderId, list);
+    }
+  });
+
+  const groups = [];
+  orderList.forEach((ord) => {
+    if (ord.parentOrderId && visibleIds.has(ord.parentOrderId)) return;
+    groups.push({
+      parent: ord,
+      children: childrenByParent.get(ord.id) || []
+    });
+  });
+  return groups;
+}
+
+// ============================================================================
 // بوابة المستودع المركزي — 3) الطلبيات
 // ============================================================================
 function renderWarehouseOrders() {
   const counts = {
     all: state.orders.length,
-    pending: state.orders.filter((o) => o.status === "pending").length,
-    preparing: state.orders.filter((o) => o.status === "preparing").length,
-    partial_backorder: state.orders.filter((o) => o.status === "partial_backorder").length,
-    ready_for_delivery: state.orders.filter((o) => o.status === "ready_for_delivery").length,
-    dispatched: state.orders.filter((o) => o.status === "dispatched").length,
-    cancelled: state.orders.filter((o) => o.status === "cancelled").length
+    pending: state.orders.filter((o) => matchesOrderFilter(o, "pending")).length,
+    preparing: state.orders.filter((o) => matchesOrderFilter(o, "preparing")).length,
+    partial_backorder: state.orders.filter((o) => matchesOrderFilter(o, "partial_backorder")).length,
+    ready_for_delivery: state.orders.filter((o) => matchesOrderFilter(o, "ready_for_delivery")).length,
+    dispatched: state.orders.filter((o) => matchesOrderFilter(o, "dispatched")).length,
+    cancelled: state.orders.filter((o) => matchesOrderFilter(o, "cancelled")).length
   };
 
-  const filtered = state.orders.filter((o) => state.ordFilter === "all" || o.status === state.ordFilter);
+  const filtered = state.orders.filter((o) => matchesOrderFilter(o, state.ordFilter));
+  const groups = groupOrdersForDisplay(filtered);
 
   els.mainContent.innerHTML = `
     <div class="page-header">
@@ -897,13 +958,11 @@ function renderWarehouseOrders() {
       </div>
     </div>
 
-    <section class="surface-section">
-      <div class="list-rows">
-        ${filtered.length
-          ? filtered.map((ord) => renderOrderRowHtml(ord)).join("")
-          : `<div class="empty-state"><div class="empty-icon">${icon("clipboardList", 24)}</div><h3>لا توجد طلبيات في هذه الحالة</h3><p>عند إرسال أي فرع لطلبية جديدة ستظهر هنا لحظياً.</p></div>`}
-      </div>
-    </section>
+    <div class="orders-card-list">
+      ${groups.length
+        ? groups.map((g) => renderOrderCardHtml(g.parent, g.children)).join("")
+        : `<div class="surface-section"><div class="empty-state"><div class="empty-icon">${icon("clipboardList", 24)}</div><h3>لا توجد طلبيات في هذه الحالة</h3><p>عند إرسال أي فرع لطلبية جديدة ستظهر هنا لحظياً.</p></div></div>`}
+    </div>
   `;
 
   els.mainContent.querySelectorAll("[data-ord-filter]").forEach((btn) => {
@@ -916,36 +975,129 @@ function renderWarehouseOrders() {
   bindOrderRowClicks();
 }
 
+function renderOrderProgressHtml(ord) {
+  const items = ord.items || [];
+  const totalLines = items.length;
+  const checkedCount = items.filter((i) => i.checked).length;
+  const isFinalized = ord.status === "dispatched" || ord.status === "ready_for_delivery" || ord.status === "cancelled";
+
+  const fulfilledQty = Number(ord.fulfilledQtyTotal) || 0;
+  const remainingQty = getOrderRemainingQty(ord);
+
+  if (remainingQty > 0 && fulfilledQty > 0) {
+    const sumQty = fulfilledQty + remainingQty;
+    const pct = sumQty > 0 ? Math.min(100, Math.round((fulfilledQty / sumQty) * 100)) : 0;
+    return `
+      <div class="order-progress-row">
+        <span class="order-progress-text">مجهّز ${formatNumber(fulfilledQty)} • متبقي ${formatNumber(remainingQty)}</span>
+        <span class="order-progress-track" aria-hidden="true">
+          <span class="order-progress-fill is-partial" style="width:${pct}%"></span>
+        </span>
+      </div>
+    `;
+  }
+
+  if (!isFinalized && totalLines > 0) {
+    const pct = Math.round((checkedCount / totalLines) * 100);
+    return `
+      <div class="order-progress-row">
+        <span class="order-progress-text">التحقق ${checkedCount}/${totalLines}</span>
+        <span class="order-progress-track" aria-hidden="true">
+          <span class="order-progress-fill ${checkedCount === totalLines ? "is-complete" : ""}" style="width:${pct}%"></span>
+        </span>
+      </div>
+    `;
+  }
+
+  return "";
+}
+
+function renderOrderCardInnerHtml(ord, isNestedChild = false) {
+  const st = getOrderStatusMeta(ord.status);
+  const items = ord.items || [];
+  const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
+  const isChild = isBackorderChildOrder(ord);
+  const orderNumText = `#${escapeHtml(ord.orderNumber || ord.id.slice(-5))}`;
+
+  const childBadge = isNestedChild
+    ? `<span class="order-child-tag">ملحق</span>`
+    : isChild
+      ? `<span class="order-child-tag">ملحق للطلب #${escapeHtml(ord.parentOrderNumber || "")}</span>`
+      : "";
+
+  const progressHtml = renderOrderProgressHtml(ord);
+
+  return `
+    <div class="order-card-body">
+      <div class="order-card-head">
+        <div class="order-card-identity">
+          <span class="order-branch-lg">${escapeHtml(ord.branchName || "فرع")}</span>
+          <span class="order-num">${orderNumText}</span>
+          ${childBadge}
+        </div>
+        <div class="order-card-badges">
+          ${ord.priority === "urgent" ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
+          <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
+        </div>
+      </div>
+      <div class="order-card-meta-line">
+        <span class="order-meta-summary">${formatNumber(items.length)} أصناف • ${formatNumber(totalQty)} وحدة • ${formatRelativeTime(ord.createdAt)}</span>
+        ${progressHtml}
+      </div>
+    </div>
+    <span class="order-card-chevron" aria-hidden="true">${icon("chevronLeft", 18)}</span>
+  `;
+}
+
+function renderOrderCardHtml(ord, children = []) {
+  const accentClass = getOrderAccentClass(ord);
+  const childrenHtml = children.length
+    ? `<div class="order-children">
+        ${children
+          .map(
+            (child) => `
+              <button type="button" class="order-child-btn" data-open-order="${escapeHtml(child.id)}">
+                ${renderOrderCardInnerHtml(child, true)}
+              </button>
+            `
+          )
+          .join("")}
+      </div>`
+    : "";
+
+  return `
+    <article class="order-card ${accentClass}">
+      <button type="button" class="order-card-main" data-open-order="${escapeHtml(ord.id)}">
+        ${renderOrderCardInnerHtml(ord, false)}
+      </button>
+      ${childrenHtml}
+    </article>
+  `;
+}
+
 function renderOrderRowHtml(ord) {
   const st = getOrderStatusMeta(ord.status);
   const items = ord.items || [];
-  const checkedCount = items.filter((i) => i.checked).length;
   const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
-  const isFinalized = ord.status === "dispatched" || ord.status === "ready_for_delivery" || ord.status === "cancelled";
-
-  const fulfillmentBadge = ord.hasBackorder
-    ? `<span class="badge badge-info badge-sm">مجهّز: ${formatNumber(ord.fulfilledQtyTotal || totalQty)} • متبقي: ${formatNumber(ord.remainingQtyTotal || 0)}</span>`
-    : ord.parentOrderId
-      ? `<span class="badge badge-warning badge-sm">ملحق للطلب #${escapeHtml(ord.parentOrderNumber || "")}</span>`
-      : "";
+  const isChild = isBackorderChildOrder(ord);
+  const progressHtml = renderOrderProgressHtml(ord);
 
   return `
-    <button type="button" class="order-row" data-open-order="${escapeHtml(ord.id)}">
+    <button type="button" class="order-row ${getOrderAccentClass(ord)}" data-open-order="${escapeHtml(ord.id)}">
       <div class="order-row-main">
         <div class="order-row-top">
           <span class="order-branch">${escapeHtml(ord.branchName || "فرع")}</span>
           <span class="order-num">#${escapeHtml(ord.orderNumber || ord.id.slice(-5))}</span>
-          <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
-          ${fulfillmentBadge}
-          ${ord.priority === "urgent" ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
+          ${isChild ? `<span class="order-child-tag">ملحق${ord.parentOrderNumber ? ` للطلب #${escapeHtml(ord.parentOrderNumber)}` : ""}</span>` : ""}
         </div>
         <div class="order-row-sub">
-          <span>${items.length} أصناف (${formatNumber(totalQty)} وحدة)</span>
-          ${!isFinalized ? `<span>• التحقق: ${checkedCount}/${items.length}</span>` : ""}
-          <span>• ${formatRelativeTime(ord.createdAt)}</span>
+          <span>${formatNumber(items.length)} أصناف • ${formatNumber(totalQty)} وحدة • ${formatRelativeTime(ord.createdAt)}</span>
+          ${progressHtml}
         </div>
       </div>
       <div class="order-row-end">
+        ${ord.priority === "urgent" ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
+        <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
         <span style="color:var(--ink-faint);display:flex;">${icon("chevronLeft", 18)}</span>
       </div>
     </button>
@@ -1980,6 +2132,7 @@ function openCartBottomSheet() {
 // ============================================================================
 function renderBranchOrders() {
   const myOrders = state.orders.filter((o) => !state.user.branchId || o.branchId === state.user.branchId);
+  const groups = groupOrdersForDisplay(myOrders);
 
   els.mainContent.innerHTML = `
     <div class="page-header">
@@ -1992,13 +2145,11 @@ function renderBranchOrders() {
       </div>
     </div>
 
-    <section class="surface-section">
-      <div class="list-rows">
-        ${myOrders.length
-          ? myOrders.map((ord) => renderOrderRowHtml(ord)).join("")
-          : `<div class="empty-state"><div class="empty-icon">${icon("clipboardList", 24)}</div><h3>لا توجد طلبيات سابقة</h3><p>ابدأ بإضافة الأصناف التي يحتاجها الفرع من تبويب "طلب مستلزمات".</p></div>`}
-      </div>
-    </section>
+    <div class="orders-card-list">
+      ${groups.length
+        ? groups.map((g) => renderOrderCardHtml(g.parent, g.children)).join("")
+        : `<div class="surface-section"><div class="empty-state"><div class="empty-icon">${icon("clipboardList", 24)}</div><h3>لا توجد طلبيات سابقة</h3><p>ابدأ بإضافة الأصناف التي يحتاجها الفرع من تبويب "طلب مستلزمات".</p></div></div>`}
+    </div>
   `;
 
   document.getElementById("new-br-order-btn")?.addEventListener("click", () => {

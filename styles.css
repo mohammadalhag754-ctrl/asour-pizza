@@ -1562,9 +1562,221 @@ button.kpi-card:hover {
 .order-row-end {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* ---------- بطاقات طلبيات الأفرع المنفصلة (Warm Glassmorphism) ---------- */
+.orders-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.order-card {
+  position: relative;
+  background: rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: var(--glass-border);
+  border-inline-start: 4px solid var(--order-accent, #EAB308);
+  border-radius: var(--radius-md);
+  box-shadow: var(--glass-shadow);
+  overflow: hidden;
+  transition: transform var(--transition), box-shadow var(--transition), background-color var(--transition);
+}
+
+.order-card:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+.order-card.is-preparing { --order-accent: #EA580C; }
+.order-card.is-done      { --order-accent: #10B981; }
+.order-card.is-danger    { --order-accent: #E73841; }
+.order-card.is-cancelled { --order-accent: #A8A29E; }
+.order-card.is-pending   { --order-accent: #EAB308; }
+
+.order-card-main {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 15px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: right;
+  transition: background-color var(--transition);
+}
+
+.order-card-main:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.order-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.order-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.order-card-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.order-branch-lg {
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.order-card-head .order-num {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.order-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.order-child-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.order-card-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.order-meta-summary {
+  white-space: nowrap;
+}
+
+.order-progress-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.order-progress-track {
+  width: 72px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(120, 88, 66, 0.14);
+  overflow: hidden;
+  display: inline-block;
   flex-shrink: 0;
 }
+
+.order-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: #EA580C;
+  transition: width 220ms ease;
+}
+
+.order-progress-fill.is-complete {
+  background: #10B981;
+}
+
+.order-progress-fill.is-partial {
+  background: var(--brand-red);
+}
+
+.order-card-chevron {
+  color: var(--ink-faint);
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* الطلب الملحق (-B) مندرج داخل بطاقة الطلب الأساسي */
+.order-children {
+  border-top: 1px solid var(--line-soft);
+  background: rgba(254, 242, 242, 0.42);
+  padding: 6px 14px 10px 12px;
+  padding-inline-start: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.order-child-btn {
+  width: 100%;
+  border: 0;
+  border-inline-start: 2.5px solid rgba(231, 56, 65, 0.42);
+  border-radius: 0;
+  border-start-end-radius: 10px;
+  border-end-end-radius: 10px;
+  background: rgba(255, 255, 255, 0.62);
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: right;
+  transition: background-color var(--transition);
+}
+
+.order-child-btn:hover {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.order-child-btn .order-branch-lg {
+  font-size: 0.95rem;
+}
+
+/* شريط جانبي خفيف لصفوف الطلبيات داخل نظرة عامة */
+.order-row.is-preparing { border-inline-start: 3px solid #EA580C; }
+.order-row.is-done      { border-inline-start: 3px solid #10B981; }
+.order-row.is-danger    { border-inline-start: 3px solid #E73841; }
+.order-row.is-cancelled { border-inline-start: 3px solid #A8A29E; }
+.order-row.is-pending   { border-inline-start: 3px solid #EAB308; }
 
 /* ---------- سجل حركة المخزون (Timeline Cards) ---------- */
 .mov-filters-card {
@@ -2379,6 +2591,20 @@ button.kpi-card:hover {
   }
   .alert-hero-cta {
     margin-top: 6px;
+  }
+  .order-card-main {
+    padding: 14px;
+    gap: 10px;
+  }
+  .order-branch-lg {
+    font-size: 1rem;
+  }
+  .order-children {
+    padding-inline-start: 16px;
+    padding-inline-end: 10px;
+  }
+  .order-progress-track {
+    width: 60px;
   }
 }
 
