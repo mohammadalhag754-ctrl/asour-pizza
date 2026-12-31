@@ -476,12 +476,11 @@ function renderCurrentView() {
 // ============================================================================
 function renderWarehouseOverview() {
   const totalItems = state.items.length;
-  const outCount = state.items.filter((i) => getStockState(i).key === "out").length;
-  const lowOnlyCount = state.items.filter((i) => getStockState(i).key === "low").length;
-  const lowItems = state.items.filter((i) => {
-    const s = getStockState(i).key;
-    return s === "low" || s === "out";
-  });
+  const outItems = state.items.filter((i) => getStockState(i).key === "out");
+  const lowOnlyItems = state.items.filter((i) => getStockState(i).key === "low");
+  const outCount = outItems.length;
+  const lowOnlyCount = lowOnlyItems.length;
+  const lowItems = [...outItems, ...lowOnlyItems];
   const totalAlerts = lowItems.length;
   const hasAlerts = totalAlerts > 0;
 
@@ -588,7 +587,11 @@ function renderWarehouseOverview() {
         <div class="list-rows">
           ${lowItems.length
             ? lowItems
-                .sort((a, b) => (a.stock - a.minStock) - (b.stock - b.minStock))
+                .sort((a, b) => {
+                  const sa = getStockState(a);
+                  const sb = getStockState(b);
+                  return ((Number(a.stockQty ?? a.stock) || 0) - sa.threshold) - ((Number(b.stockQty ?? b.stock) || 0) - sb.threshold);
+                })
                 .slice(0, 5)
                 .map((item) => {
                   const st = getStockState(item);
@@ -600,7 +603,7 @@ function renderWarehouseOverview() {
                         </div>
                         <div class="item-sub">
                           <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
-                          <span>الحد الأدنى: ${formatNumber(item.minStock)}</span>
+                          <span>الحد الأدنى: ${formatNumber(st.threshold)}</span>
                         </div>
                       </div>
                       <div class="item-actions">
@@ -667,7 +670,7 @@ function renderWarehouseInventory() {
       if (!hay.includes(qNorm)) return false;
     }
     const st = getStockState(item).key;
-    if (state.invFilter === "low") return st === "low" || st === "out";
+    if (state.invFilter === "low") return st === "low";
     if (state.invFilter === "out") return st === "out";
     if (state.invFilter !== "all") return item.categoryId === state.invFilter;
     return true;
@@ -708,7 +711,7 @@ function renderWarehouseInventory() {
           الكل <span class="pill-count">${state.items.length}</span>
         </button>
         <button type="button" class="pill pill-accent ${state.invFilter === "low" ? "is-active" : ""}" data-inv-filter="low">
-          <span class="dot dot-warning"></span> منخفض <span class="pill-count">${lowCount + outCount}</span>
+          <span class="dot dot-warning"></span> منخفض <span class="pill-count">${lowCount}</span>
         </button>
         <button type="button" class="pill pill-accent ${state.invFilter === "out" ? "is-active" : ""}" data-inv-filter="out">
           <span class="dot dot-danger"></span> نفد <span class="pill-count">${outCount}</span>
@@ -730,7 +733,7 @@ function renderWarehouseInventory() {
         ? grouped
             .map(({ category, items }) => {
               const isOpen = expandAll || state.openCategories.has(category.id);
-              const alertsInCat = items.filter((i) => getStockState(i).key !== "ok").length;
+              const alertsInCat = items.filter((i) => getStockState(i).key !== "available").length;
               return `
                 <div class="accordion ${isOpen ? "is-open" : ""}" data-acc-cat="${escapeHtml(category.id)}">
                   <button type="button" class="accordion-summary" data-toggle-acc="${escapeHtml(category.id)}" aria-expanded="${isOpen}">
@@ -769,7 +772,7 @@ function renderWarehouseInventory() {
                             <div class="item-actions">
                               <div class="stock-display">
                                 <div class="stock-qty ${st.key === "out" ? "is-out" : st.key === "low" ? "is-low" : ""}">${formatNumber(item.stock)}</div>
-                                <div class="stock-min">الحد: ${formatNumber(item.minStock)}</div>
+                                <div class="stock-min">الحد: ${formatNumber(st.threshold)}</div>
                               </div>
                               <button type="button" class="btn btn-subtle btn-sm" data-receive-item="${escapeHtml(item.id)}" title="استلام كمية جديدة (IN)">
                                 ${icon("arrowDownLeft", 14)} استلام

@@ -62,12 +62,15 @@ export function debounce(fn, delay = 180) {
   };
 }
 
+export const DEFAULT_MIN_STOCK = 5;
+
 export function getStockState(item) {
   const stock = Number(item.stockQty ?? item.stock) || 0;
-  const min = Number(item.minStock) || 0;
-  if (stock <= 0) return { key: "out", label: "نفد المخزون", badgeClass: "badge-danger" };
-  if (stock <= min) return { key: "low", label: "مخزون منخفض", badgeClass: "badge-warning" };
-  return { key: "ok", label: "متوفر", badgeClass: "badge-success" };
+  const rawMin = Number(item.minStock);
+  const threshold = rawMin > 0 ? rawMin : DEFAULT_MIN_STOCK;
+  if (stock <= 0) return { key: "out", label: "نفد المخزون", badgeClass: "badge-danger", threshold };
+  if (stock <= threshold) return { key: "low", label: "مخزون منخفض", badgeClass: "badge-warning", threshold };
+  return { key: "available", label: "متوفر", badgeClass: "badge-success", threshold };
 }
 
 export function getOrderStatusMeta(status) {
