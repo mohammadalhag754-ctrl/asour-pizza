@@ -54,6 +54,9 @@ const state = {
   ordFilter: "all", // all | pending | preparing | dispatched | cancelled
   // فلاتر الحركات
   movFilter: "all", // all | IN | OUT | ADJUST
+  movDateFilter: "all", // all | today | 7d | 30d
+  movBranchFilter: "all", // all | <branchId>
+  movSearch: "",
   // سلة الفرع
   cart: new Map(), // itemId -> qty
   branchSearch: "",
@@ -473,16 +476,29 @@ function renderCurrentView() {
 // ============================================================================
 function renderWarehouseOverview() {
   const totalItems = state.items.length;
+  const outCount = state.items.filter((i) => getStockState(i).key === "out").length;
+  const lowOnlyCount = state.items.filter((i) => getStockState(i).key === "low").length;
   const lowItems = state.items.filter((i) => {
     const s = getStockState(i).key;
     return s === "low" || s === "out";
   });
+  const totalAlerts = lowItems.length;
+  const hasAlerts = totalAlerts > 0;
+
   const pendingOrders = state.orders.filter(
     (o) => o.status === "pending" || o.status === "preparing" || o.status === "partial_backorder"
   );
+  const newOrdersCount = state.orders.filter((o) => o.status === "pending").length;
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const todayMovs = state.movements.filter((m) => toMillis(m.createdAt) >= todayStart.getTime()).length;
+
+  const todayLabel = new Intl.DateTimeFormat("ar-SA", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  }).format(new Date());
 
   const emptyCatalogBanner = totalItems === 0
     ? `
@@ -499,51 +515,55 @@ function renderWarehouseOverview() {
     `
     : "";
 
+  const alertSummaryText = hasAlerts
+    ? `${formatNumber(outCount)} نفد بالكامل • ${formatNumber(lowOnlyCount)} مخزون منخفض`
+    : "جميع الأصناف متوفرة ضمن الحد الآمن ولا توجد نواقص حالياً";
+
   els.mainContent.innerHTML = `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">مرحباً، ${escapeHtml(state.user.displayName || "مدير المستودع")}</h1>
-        <p class="page-desc">ملخص سريع لحالة المستودع المركزي وطلبات الأفرع اليوم</p>
-      </div>
+    <div class="overview-date-bar">
+      <p class="overview-date-label">${escapeHtml(todayLabel)}</p>
     </div>
 
     ${emptyCatalogBanner}
 
-    <div class="kpi-grid">
-      <button type="button" class="kpi-card" data-jump="orders">
-        <div class="kpi-top">
-          <span>طلبيات بانتظار الصرف</span>
-          <span class="kpi-icon is-red">${icon("clipboardList", 16)}</span>
+    <section class="alert-hero-card ${hasAlerts ? "is-alert" : "is-ok"}" aria-label="تنبيهات المخزون">
+      <div class="alert-hero-main">
+        <span class="alert-hero-eyebrow">تنبيهات المخزون</span>
+        <div class="alert-hero-value-row">
+          <span class="alert-hero-value">${formatNumber(totalAlerts)}</span>
+          <p class="alert-hero-desc">${alertSummaryText}</p>
         </div>
-        <div class="kpi-value">${formatNumber(pendingOrders.length)}</div>
-        <div class="kpi-meta">${state.orders.filter((o) => o.status === "pending").length} جديدة</div>
+      </div>
+      <div class="alert-hero-cta">
+        <button type="button" class="btn ${hasAlerts ? "btn-primary" : "btn-outline"}" data-jump="inventory-out">
+          عرض الكل
+        </button>
+      </div>
+    </section>
+
+    <div class="overview-kpi-row">
+      <button type="button" class="mini-kpi-card" data-jump="orders-pending">
+        <div>
+          <div class="mini-kpi-label">طلبيات بانتظار الصرف</div>
+          <div class="mini-kpi-meta">${formatNumber(newOrdersCount)} جديدة</div>
+        </div>
+        <div class="mini-kpi-value">${formatNumber(pendingOrders.length)}</div>
       </button>
 
-      <button type="button" class="kpi-card" data-jump="inventory-low">
-        <div class="kpi-top">
-          <span>تنبيهات المخزون</span>
-          <span class="kpi-icon is-alert">${icon("alertTriangle", 16)}</span>
+      <button type="button" class="mini-kpi-card" data-jump="inventory">
+        <div>
+          <div class="mini-kpi-label">إجمالي الأصناف</div>
+          <div class="mini-kpi-meta">${formatNumber(state.categories.length)} تصنيفات</div>
         </div>
-        <div class="kpi-value">${formatNumber(lowItems.length)}</div>
-        <div class="kpi-meta">${state.items.filter((i) => getStockState(i).key === "out").length} نفد بالكامل</div>
+        <div class="mini-kpi-value">${formatNumber(totalItems)}</div>
       </button>
 
-      <button type="button" class="kpi-card" data-jump="inventory">
-        <div class="kpi-top">
-          <span>إجمالي الأصناف</span>
-          <span class="kpi-icon">${icon("package", 16)}</span>
+      <button type="button" class="mini-kpi-card" data-jump="movements-today">
+        <div>
+          <div class="mini-kpi-label">حركات اليوم</div>
+          <div class="mini-kpi-meta">إجمالي السجل: ${formatNumber(state.movements.length)}</div>
         </div>
-        <div class="kpi-value">${formatNumber(totalItems)}</div>
-        <div class="kpi-meta">${state.categories.length} تصنيفات</div>
-      </button>
-
-      <button type="button" class="kpi-card" data-jump="movements">
-        <div class="kpi-top">
-          <span>حركات اليوم</span>
-          <span class="kpi-icon">${icon("arrowLeftRight", 16)}</span>
-        </div>
-        <div class="kpi-value">${formatNumber(todayMovs)}</div>
-        <div class="kpi-meta">إجمالي السجل: ${formatNumber(state.movements.length)}</div>
+        <div class="mini-kpi-value">${formatNumber(todayMovs)}</div>
       </button>
     </div>
 
@@ -563,7 +583,7 @@ function renderWarehouseOverview() {
       <section class="surface-section">
         <div class="section-header">
           <h2 class="section-title">${icon("alertTriangle", 17)} أصناف تحتاج توريداً</h2>
-          <button type="button" class="section-link" data-jump="inventory-low">عرض الكل</button>
+          <button type="button" class="section-link" data-jump="inventory-out">عرض الكل</button>
         </div>
         <div class="list-rows">
           ${lowItems.length
@@ -605,14 +625,27 @@ function renderWarehouseOverview() {
   els.mainContent.querySelectorAll("[data-jump]").forEach((el) => {
     el.addEventListener("click", () => {
       const target = el.dataset.jump;
-      if (target === "inventory-low") {
+      if (target === "inventory-out") {
         state.activeView = "inventory";
-        state.invFilter = "low";
+        state.invFilter = "out";
+      } else if (target === "inventory") {
+        state.activeView = "inventory";
+        state.invFilter = "all";
+      } else if (target === "orders-pending") {
+        state.activeView = "orders";
+        state.ordFilter = "pending";
+      } else if (target === "movements-today") {
+        state.activeView = "movements";
+        state.movDateFilter = "today";
+        state.movFilter = "all";
+        state.movBranchFilter = "all";
+        state.movSearch = "";
       } else {
         state.activeView = target;
       }
       renderNav();
       renderCurrentView();
+      window.scrollTo({ top: 0, behavior: "smooth" });
     });
   });
 
@@ -1173,78 +1206,250 @@ function renderOrderDrawerContent(ord) {
 }
 
 // ============================================================================
-// بوابة المستودع المركزي — 4) سجل الحركات (IN / OUT / ADJUST)
+// بوابة المستودع المركزي — 4) سجل حركة المخزون (Timeline Cards + Filters)
 // ============================================================================
+function resolveMovementBranch(m) {
+  if (m.branchId) {
+    const matched = state.branches.find((b) => b.id === m.branchId);
+    if (matched) return { branchId: matched.id, name: matched.name };
+  }
+  if (m.branchName) {
+    const norm = normalizeArabic(m.branchName);
+    const matched = state.branches.find((b) => normalizeArabic(b.name) === norm);
+    if (matched) return { branchId: matched.id, name: matched.name };
+    return { branchId: m.branchId || "", name: m.branchName };
+  }
+  return { branchId: m.branchId || "", name: m.supplier || m.reference || "—" };
+}
+
+function getMovementDayKey(ms) {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const da = String(d.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${da}`;
+}
+
+function getMovementDayLabel(ms) {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterdayStart = todayStart - 86400000;
+  const d = new Date(ms);
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+  if (dayStart === todayStart) return "اليوم";
+  if (dayStart === yesterdayStart) return "أمس";
+  return new Intl.DateTimeFormat("ar-SA", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  }).format(d);
+}
+
+function formatMovementTime(ms) {
+  return new Intl.DateTimeFormat("ar-SA", {
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(new Date(ms));
+}
+
 function renderWarehouseMovements() {
-  const filtered = state.movements.filter((m) => state.movFilter === "all" || m.type === state.movFilter);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const daysAgoStart = (days) => todayStart - (days - 1) * 86400000;
+  const qNorm = normalizeArabic(state.movSearch);
+
+  const selectedBranchObj = state.movBranchFilter !== "all"
+    ? state.branches.find((b) => b.id === state.movBranchFilter)
+    : null;
+
+  const filtered = state.movements.filter((m) => {
+    if (state.movFilter !== "all" && m.type !== state.movFilter) return false;
+
+    const ms = toMillis(m.createdAt);
+    if (state.movDateFilter === "today" && ms < todayStart) return false;
+    if (state.movDateFilter === "7d" && ms < daysAgoStart(7)) return false;
+    if (state.movDateFilter === "30d" && ms < daysAgoStart(30)) return false;
+
+    const br = resolveMovementBranch(m);
+    if (state.movBranchFilter !== "all") {
+      const idMatch = m.branchId && m.branchId === state.movBranchFilter;
+      const resolvedMatch = br.branchId && br.branchId === state.movBranchFilter;
+      const nameMatch = selectedBranchObj && normalizeArabic(m.branchName) === normalizeArabic(selectedBranchObj.name);
+      if (!idMatch && !resolvedMatch && !nameMatch) return false;
+    }
+
+    if (qNorm) {
+      const hay = normalizeArabic(`${m.itemName || ""} ${m.sku || ""} ${br.name || ""} ${m.supplier || ""} ${m.reference || ""} ${m.userName || ""} ${m.note || ""}`);
+      if (!hay.includes(qNorm)) return false;
+    }
+
+    return true;
+  });
+
+  // تجميع الحركات حسب اليوم
+  const dayGroups = [];
+  const groupMap = new Map();
+  filtered.forEach((m) => {
+    const ms = toMillis(m.createdAt);
+    const key = getMovementDayKey(ms);
+    if (!groupMap.has(key)) {
+      const grp = { key, label: getMovementDayLabel(ms), items: [] };
+      groupMap.set(key, grp);
+      dayGroups.push(grp);
+    }
+    groupMap.get(key).items.push({ m, ms, br: resolveMovementBranch(m) });
+  });
 
   els.mainContent.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">سجل حركة المخزون</h1>
-        <p class="page-desc">توثيق تلقائي لكل عمليات الاستلام (IN) والصرف للأفرع (OUT) والتسويات</p>
+        <p class="page-desc">الخط الزمني لجميع عمليات الاستلام والصرف والتسويات (${formatNumber(filtered.length)} حركة)</p>
       </div>
       <div class="header-actions">
         <button type="button" class="btn btn-outline btn-sm" id="export-mov-btn">${icon("download", 15)} تصدير CSV</button>
       </div>
     </div>
 
-    <div class="toolbar">
-      <div class="pills-row">
-        <button type="button" class="pill ${state.movFilter === "all" ? "is-active" : ""}" data-mov-filter="all">الكل</button>
-        <button type="button" class="pill ${state.movFilter === "IN" ? "is-active" : ""}" data-mov-filter="IN">استلام (IN)</button>
-        <button type="button" class="pill ${state.movFilter === "OUT" ? "is-active" : ""}" data-mov-filter="OUT">صرف (OUT)</button>
-        <button type="button" class="pill ${state.movFilter === "ADJUST" ? "is-active" : ""}" data-mov-filter="ADJUST">تسويات جرد</button>
+    <div class="mov-filters-card">
+      <div class="search-box">
+        <span class="search-icon">${icon("search", 18)}</span>
+        <input id="mov-search-input" type="search" placeholder="ابحث باسم الصنف، الرمز، الفرع، المورد أو المنفّذ..." value="${escapeHtml(state.movSearch)}" />
+        ${state.movSearch ? `<button type="button" class="search-clear" id="mov-search-clear" aria-label="مسح البحث">${icon("x", 14)}</button>` : ""}
+      </div>
+
+      <div class="mov-filter-row">
+        <span class="mov-filter-label">الفترة:</span>
+        <div class="pills-row" style="padding-bottom:0;">
+          <button type="button" class="pill ${state.movDateFilter === "today" ? "is-active" : ""}" data-mov-date="today">اليوم</button>
+          <button type="button" class="pill ${state.movDateFilter === "7d" ? "is-active" : ""}" data-mov-date="7d">آخر 7 أيام</button>
+          <button type="button" class="pill ${state.movDateFilter === "30d" ? "is-active" : ""}" data-mov-date="30d">آخر 30 يوماً</button>
+          <button type="button" class="pill ${state.movDateFilter === "all" ? "is-active" : ""}" data-mov-date="all">الكل</button>
+        </div>
+      </div>
+
+      <div class="mov-filter-row" style="justify-content:space-between;">
+        <div class="mov-filter-row" style="flex:1;">
+          <span class="mov-filter-label">النوع:</span>
+          <div class="pills-row" style="padding-bottom:0;">
+            <button type="button" class="pill ${state.movFilter === "all" ? "is-active" : ""}" data-mov-filter="all">الكل</button>
+            <button type="button" class="pill ${state.movFilter === "IN" ? "is-active" : ""}" data-mov-filter="IN">استلام (IN)</button>
+            <button type="button" class="pill ${state.movFilter === "OUT" ? "is-active" : ""}" data-mov-filter="OUT">صرف (OUT)</button>
+            <button type="button" class="pill ${state.movFilter === "ADJUST" ? "is-active" : ""}" data-mov-filter="ADJUST">تسويات جرد</button>
+          </div>
+        </div>
+
+        <div class="mov-filter-row">
+          <label class="mov-filter-label" for="mov-branch-select">الفرع:</label>
+          <select id="mov-branch-select" class="mov-branch-select">
+            <option value="all" ${state.movBranchFilter === "all" ? "selected" : ""}>كل الأفرع</option>
+            ${state.branches
+              .map(
+                (b) => `<option value="${escapeHtml(b.id)}" ${state.movBranchFilter === b.id ? "selected" : ""}>${escapeHtml(b.name)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
       </div>
     </div>
 
-    <section class="surface-section">
-      ${filtered.length
-        ? `
-          <div class="table-wrap">
-            <table class="clean-table">
-              <thead>
-                <tr>
-                  <th>النوع</th>
-                  <th>الصنف</th>
-                  <th>الكمية</th>
-                  <th>الرصيد (قبل ← بعد)</th>
-                  <th>المرجع / الجهة</th>
-                  <th>التاريخ</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${filtered
-                  .map((m) => {
-                    const meta = getMovementMeta(m.type);
-                    const qtyVal = Number(m.qty) || 0;
-                    const cls = m.type === "IN" ? "qty-in" : m.type === "OUT" ? "qty-out" : "";
-                    const sign = m.type === "IN" ? "+" : m.type === "OUT" ? "-" : qtyVal > 0 ? "+" : "";
-                    return `
-                      <tr>
-                        <td><span class="badge ${meta.badgeClass} badge-sm">${meta.label}</span></td>
-                        <td>
-                          <div style="font-weight:600;">${escapeHtml(m.itemName || m.itemId)}</div>
-                          <div class="sku-tag">${escapeHtml(m.sku || "")}</div>
-                        </td>
-                        <td class="num ${cls}">${sign}${formatNumber(Math.abs(qtyVal))} ${escapeHtml(m.unit || "")}</td>
-                        <td class="num" style="color:var(--ink-muted);">${formatNumber(m.beforeQty)} ← ${formatNumber(m.afterQty)}</td>
-                        <td>
-                          <div style="font-weight:500;">${escapeHtml(m.branchName || m.supplier || m.reference || "—")}</div>
-                          ${m.note ? `<div style="font-size:0.76rem;color:var(--ink-muted);">${escapeHtml(m.note)}</div>` : ""}
-                        </td>
-                        <td style="font-size:0.8rem;color:var(--ink-muted);white-space:nowrap;">${formatRelativeTime(m.createdAt)}</td>
-                      </tr>
-                    `;
-                  })
-                  .join("")}
-              </tbody>
-            </table>
+    ${dayGroups.length
+      ? `
+        <div class="mov-timeline">
+          ${dayGroups
+            .map(
+              (grp) => `
+              <section class="mov-day-group" aria-label="${escapeHtml(grp.label)}">
+                <div class="mov-day-header">
+                  <span>${escapeHtml(grp.label)}</span>
+                  <span class="mov-day-count">${formatNumber(grp.items.length)} حركة</span>
+                </div>
+                <div class="mov-day-list">
+                  ${grp.items
+                    .map(({ m, ms, br }) => {
+                      const isIn = m.type === "IN";
+                      const isOut = m.type === "OUT";
+                      const qtyVal = Number(m.qty) || 0;
+                      const iconName = isIn ? "arrowUp" : isOut ? "arrowDown" : "sliders";
+                      const iconCls = isIn ? "is-in" : isOut ? "is-out" : "is-adjust";
+                      const qtyCls = isIn ? "qty-in" : isOut ? "qty-out" : "qty-adjust";
+                      const sign = isIn ? "+" : isOut ? "-" : qtyVal > 0 ? "+" : qtyVal < 0 ? "-" : "";
+                      const timeStr = formatMovementTime(ms);
+                      const executorStr = m.userName ? `${m.userName} • ${timeStr}` : timeStr;
+
+                      return `
+                        <article class="mov-card">
+                          <div class="mov-circle-icon ${iconCls}" aria-hidden="true">
+                            ${icon(iconName, 18)}
+                          </div>
+
+                          <div class="mov-item-col">
+                            <div class="mov-item-name">${escapeHtml(m.itemName || m.itemId)}</div>
+                            <div class="mov-item-sub">
+                              ${m.sku ? `<span class="sku-tag">${escapeHtml(m.sku)}</span>` : ""}
+                              ${m.note ? `<span>${escapeHtml(m.note)}</span>` : ""}
+                            </div>
+                          </div>
+
+                          <div class="mov-balance-col">
+                            من <strong>${formatNumber(m.beforeQty)}</strong> إلى <strong>${formatNumber(m.afterQty)}</strong>
+                          </div>
+
+                          <div class="mov-meta-col">
+                            <span class="mov-source">${escapeHtml(br.name)}</span>
+                            <span class="mov-user-time">${escapeHtml(executorStr)}</span>
+                          </div>
+
+                          <div class="mov-qty-col">
+                            <div class="mov-qty-value ${qtyCls}">${sign}${formatNumber(Math.abs(qtyVal))}</div>
+                            <div class="mov-qty-unit">${escapeHtml(m.unit || "")}</div>
+                          </div>
+                        </article>
+                      `;
+                    })
+                    .join("")}
+                </div>
+              </section>
+            `
+            )
+            .join("")}
+        </div>
+      `
+      : `
+        <section class="surface-section">
+          <div class="empty-state">
+            <div class="empty-icon">${icon("history", 24)}</div>
+            <h3>لا توجد حركات مطابقة للفلاتر الحالية</h3>
+            <p>جرّب توسيع الفترة الزمنية أو اختيار "كل الأفرع" أو مسح كلمة البحث.</p>
           </div>
-        `
-        : `<div class="empty-state"><div class="empty-icon">${icon("history", 24)}</div><h3>لا توجد حركات مسجلة</h3><p>ستظهر حركات الاستلام والصرف هنا تلقائياً.</p></div>`}
-    </section>
+        </section>
+      `}
   `;
+
+  const searchInput = document.getElementById("mov-search-input");
+  const onMovSearch = debounce((val) => {
+    state.movSearch = val;
+    renderWarehouseMovements();
+    const el = document.getElementById("mov-search-input");
+    if (el) {
+      el.focus();
+      el.setSelectionRange(val.length, val.length);
+    }
+  }, 180);
+  searchInput?.addEventListener("input", (e) => onMovSearch(e.target.value));
+  document.getElementById("mov-search-clear")?.addEventListener("click", () => {
+    state.movSearch = "";
+    renderWarehouseMovements();
+  });
+
+  els.mainContent.querySelectorAll("[data-mov-date]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.movDateFilter = btn.dataset.movDate;
+      renderWarehouseMovements();
+    });
+  });
 
   els.mainContent.querySelectorAll("[data-mov-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1253,14 +1458,35 @@ function renderWarehouseMovements() {
     });
   });
 
+  document.getElementById("mov-branch-select")?.addEventListener("change", (e) => {
+    state.movBranchFilter = e.target.value;
+    renderWarehouseMovements();
+  });
+
   document.getElementById("export-mov-btn")?.addEventListener("click", () => {
-    const headers = ["النوع", "الصنف", "SKU", "الكمية", "قبل", "بعد", "المرجع", "ملاحظة", "التاريخ"];
-    const rows = filtered.map((m) => [
-      m.type, m.itemName, m.sku || "", m.qty, m.beforeQty, m.afterQty,
-      m.branchName || m.supplier || m.reference || "", m.note || "", formatDateTime(m.createdAt)
-    ]);
+    if (!filtered.length) {
+      showToast("لا توجد نتائج مفلترة لتصديرها", "warning");
+      return;
+    }
+    const headers = ["النوع", "الصنف", "SKU", "الكمية", "الوحدة", "الرصيد قبل", "الرصيد بعد", "الفرع / المصدر", "المنفّذ", "ملاحظة", "التاريخ"];
+    const rows = filtered.map((m) => {
+      const br = resolveMovementBranch(m);
+      return [
+        m.type,
+        m.itemName || m.itemId,
+        m.sku || "",
+        m.qty,
+        m.unit || "",
+        m.beforeQty,
+        m.afterQty,
+        br.name,
+        m.userName || "",
+        m.note || "",
+        formatDateTime(m.createdAt)
+      ];
+    });
     exportToCsv(`movements-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-    showToast("تم تصدير سجل الحركات بنجاح", "success");
+    showToast(`تم تصدير ${filtered.length} حركة بنجاح`, "success");
   });
 }
 

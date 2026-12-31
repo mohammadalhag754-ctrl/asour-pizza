@@ -14,6 +14,8 @@ const PATHS = {
   clipboardList: `<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>`,
   arrowDownLeft: `<path d="M17 7 7 17"/><path d="M17 17H7V7"/>`,
   arrowUpRight: `<path d="M7 7h10v10"/><path d="M7 17 17 7"/>`,
+  arrowUp: `<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>`,
+  arrowDown: `<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>`,
   arrowLeftRight: `<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>`,
   alertTriangle: `<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>`,
   shoppingCart: `<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>`,

@@ -11,9 +11,9 @@
   --brand-yellow-soft: #FEF8E4;
   --brand-yellow-ink: #8A6500;
 
-  --bg: #F8F9FA;
+  --bg: #FAF8F5;
   --surface: #FFFFFF;
-  --surface-subtle: #F3F4F6;
+  --surface-subtle: #F3F2EF;
 
   --ink: #1F2937;
   --ink-secondary: #4B5563;
@@ -602,8 +602,9 @@ button {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line-soft);
 }
 
@@ -691,11 +692,17 @@ button {
   text-overflow: ellipsis;
 }
 
-/* شريط التبويبات */
+/* شريط التبويبات (علوي ثابت على الكمبيوتر) */
 .main-nav {
-  max-width: var(--container-max);
-  margin: 0 auto;
-  padding: 0 20px;
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 39;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line-soft);
+  padding: 0 max(20px, calc((100% - var(--container-max)) / 2 + 20px));
   display: flex;
   align-items: center;
   gap: 4px;
@@ -790,6 +797,144 @@ button {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* ---------- الشاشة الرئيسية (نظرة عامة) ---------- */
+.overview-date-bar {
+  margin-bottom: 16px;
+}
+
+.overview-date-label {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.alert-hero-card {
+  width: 100%;
+  border-radius: var(--radius-lg);
+  padding: 24px 26px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-xs);
+  transition: transform var(--transition), box-shadow var(--transition), background-color var(--transition), border-color var(--transition);
+}
+
+.alert-hero-card.is-alert {
+  background: #FDF2F2;
+  border: 1px solid #F9D2D4;
+}
+
+.alert-hero-card.is-ok {
+  background: #F2FBF6;
+  border: 1px solid #CCEBD9;
+}
+
+.alert-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.alert-hero-eyebrow {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.alert-hero-card.is-alert .alert-hero-eyebrow {
+  color: #9F1D26;
+}
+
+.alert-hero-card.is-ok .alert-hero-eyebrow {
+  color: #065F46;
+}
+
+.alert-hero-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.alert-hero-value {
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.alert-hero-card.is-alert .alert-hero-value {
+  color: var(--brand-red);
+}
+
+.alert-hero-card.is-ok .alert-hero-value {
+  color: #047857;
+}
+
+.alert-hero-desc {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink-secondary);
+}
+
+.alert-hero-cta {
+  flex-shrink: 0;
+}
+
+.overview-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.mini-kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: var(--shadow-xs);
+  transition: transform var(--transition), box-shadow var(--transition), border-color var(--transition);
+}
+
+.mini-kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+  border-color: #D8DCE2;
+}
+
+.mini-kpi-card:active {
+  transform: translateY(0);
+}
+
+.mini-kpi-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.mini-kpi-value {
+  font-size: 1.95rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-kpi-meta {
+  font-size: 0.8rem;
+  color: var(--ink-faint);
 }
 
 /* ---------- بطاقات الإحصائيات الهادئة (KPI Strip) ---------- */
@@ -1347,6 +1492,210 @@ button.kpi-card:hover {
   flex-shrink: 0;
 }
 
+/* ---------- سجل حركة المخزون (Timeline Cards) ---------- */
+.mov-filters-card {
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 20px;
+  box-shadow: var(--shadow-xs);
+}
+
+.mov-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mov-filter-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  min-width: 44px;
+}
+
+.mov-branch-select {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+  outline: none;
+  min-width: 170px;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.mov-branch-select:focus {
+  border-color: var(--brand-red);
+  box-shadow: 0 0 0 3px rgba(231, 56, 65, 0.09);
+}
+
+.mov-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.mov-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mov-day-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.mov-day-count {
+  font-weight: 600;
+  font-size: 0.76rem;
+  color: var(--ink-faint);
+}
+
+.mov-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mov-card {
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1.8fr) minmax(130px, 0.9fr) minmax(110px, 0.8fr) auto;
+  align-items: center;
+  gap: 14px;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.mov-card:hover {
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+
+.mov-circle-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.mov-circle-icon.is-in {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.mov-circle-icon.is-out {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.mov-circle-icon.is-adjust {
+  background: var(--info-bg);
+  color: var(--info-ink);
+}
+
+.mov-item-col {
+  min-width: 0;
+}
+
+.mov-item-name {
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mov-item-sub {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.mov-meta-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  min-width: 0;
+}
+
+.mov-source {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mov-user-time {
+  font-size: 0.76rem;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mov-balance-col {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mov-balance-col strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.mov-qty-col {
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mov-qty-value {
+  font-size: 1.22rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.mov-qty-unit {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.qty-in     { color: var(--ok-ink); }
+.qty-out    { color: var(--danger-ink); }
+.qty-adjust { color: var(--info-ink); }
+
 /* ---------- سجل الحركات (Movements Table) ---------- */
 .table-wrap {
   width: 100%;
@@ -1894,15 +2243,108 @@ button.kpi-card:hover {
   }
 }
 
+@media (max-width: 720px) {
+  .mov-card {
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon item qty"
+      "icon balance meta";
+    gap: 6px 12px;
+    padding: 14px;
+    align-items: start;
+  }
+  .mov-circle-icon { grid-area: icon; }
+  .mov-item-col    { grid-area: item; }
+  .mov-qty-col     { grid-area: qty; align-self: start; }
+  .mov-balance-col { grid-area: balance; align-self: center; font-size: 0.78rem; }
+  .mov-meta-col    { grid-area: meta; align-items: flex-end; text-align: left; }
+  .mov-item-name   { white-space: normal; }
+  .mov-source,
+  .mov-user-time   { white-space: normal; text-align: left; }
+  .overview-kpi-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .mini-kpi-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+  }
+  .mini-kpi-meta {
+    display: none;
+  }
+  .mini-kpi-value {
+    font-size: 1.55rem;
+  }
+  .alert-hero-card {
+    padding: 20px;
+  }
+  .alert-hero-value {
+    font-size: 2.5rem;
+  }
+}
+
 @media (max-width: 640px) {
   .topbar-inner {
     padding: 0 14px;
   }
+  /* شريط تنقل سفلي ثابت على الموبايل */
   .main-nav {
-    padding: 0 10px;
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    inset-inline: 0;
+    z-index: 50;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 0;
+    box-shadow: 0 -4px 20px rgba(17, 24, 39, 0.06);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    justify-content: space-around;
+    gap: 0;
+    overflow-x: visible;
+  }
+  .nav-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 2px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    border-radius: 10px;
+    justify-content: center;
+  }
+  .nav-tab span:not(.nav-badge) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .nav-tab.is-active {
+    background: var(--brand-red-soft);
+    color: var(--brand-red);
+  }
+  .nav-tab.is-active::after {
+    display: none;
+  }
+  .nav-badge {
+    position: absolute;
+    top: 2px;
+    inset-inline-end: 16%;
+    min-width: 17px;
+    height: 17px;
+    font-size: 0.64rem;
+    padding: 0 4px;
   }
   .main-content {
-    padding: 18px 14px 104px;
+    padding: 18px 14px calc(98px + env(safe-area-inset-bottom));
+  }
+  .floating-cart-bar {
+    bottom: calc(64px + env(safe-area-inset-bottom));
   }
   .user-name {
     display: none;
