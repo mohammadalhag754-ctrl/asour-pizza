@@ -5,11 +5,13 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   addDoc,
   updateDoc,
   deleteDoc,
   query,
+  where,
   orderBy,
   limit,
   onSnapshot,
@@ -421,8 +423,37 @@ export class WarehouseStore {
   }
 
   // صرف الطلبية بالكامل وخصم الكميات المعتمدة تلقائياً من المخزون وتسجيل حركات OUT
+  // مع تحديث وإغلاق الطلب الأساسي تلقائياً عند صرف الطلب الملحق (-B)
   async dispatchOrder(orderId, finalItems, userName) {
     const orderRef = doc(db, "orders", orderId);
+
+    // تحديد الطلب الأساسي والطلبات الملحقة الشقيقة قبل فتح الـ Transaction
+    let parentOrderId = null;
+    let siblingRefs = [];
+    const preSnap = await getDoc(orderRef);
+    if (preSnap.exists()) {
+      const preOrd = preSnap.data();
+      if (preOrd.parentOrderId) {
+        parentOrderId = preOrd.parentOrderId;
+      } else {
+        const orderNum = String(preOrd.orderNumber || "");
+        if (/-B\d*$/i.test(orderNum)) {
+          const baseOrderNum = orderNum.replace(/-B\d*$/i, "");
+          const baseQuery = query(collection(db, "orders"), where("orderNumber", "==", baseOrderNum));
+          const baseSnap = await getDocs(baseQuery);
+          const matchDoc = baseSnap.docs.find((d) => d.id !== orderId);
+          if (matchDoc) parentOrderId = matchDoc.id;
+        }
+      }
+      if (parentOrderId) {
+        const sibQuery = query(collection(db, "orders"), where("parentOrderId", "==", parentOrderId));
+        const sibSnap = await getDocs(sibQuery);
+        siblingRefs = sibSnap.docs.filter((d) => d.id !== orderId).map((d) => d.ref);
+      }
+    }
+
+    const parentOrderRef = parentOrderId && parentOrderId !== orderId ? doc(db, "orders", parentOrderId) : null;
+
     await runTransaction(db, async (tx) => {
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists()) throw new Error("الطلبية غير موجودة");
@@ -436,6 +467,8 @@ export class WarehouseStore {
 
       const itemRefs = finalItems.map((line) => doc(db, "items", line.itemId));
       const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
+      const parentSnap = parentOrderRef ? await tx.get(parentOrderRef) : null;
+      const siblingSnaps = siblingRefs.length ? await Promise.all(siblingRefs.map((ref) => tx.get(ref))) : [];
 
       finalItems.forEach((line, idx) => {
         const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
@@ -451,9 +484,15 @@ export class WarehouseStore {
         }
       });
 
+      let childDispatchedQty = 0;
+      const dispatchedByItemId = new Map();
+
       finalItems.forEach((line, idx) => {
         const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
         if (qtyToDeduct <= 0) return;
+        childDispatchedQty += qtyToDeduct;
+        dispatchedByItemId.set(line.itemId, (dispatchedByItemId.get(line.itemId) || 0) + qtyToDeduct);
+
         const snap = itemSnaps[idx];
         const data = snap.data();
         const beforeQty = Number(data.stockQty ?? data.stock) || 0;
@@ -490,6 +529,60 @@ export class WarehouseStore {
         dispatchedBy: userName || "مدير المستودع",
         updatedAt: serverTimestamp()
       });
+
+      // تحديث/إغلاق الطلب الأساسي تلقائياً عند صرف الملحق
+      if (parentSnap && parentSnap.exists()) {
+        const parentData = parentSnap.data();
+        const hasOtherOpenSiblings = siblingSnaps.some((s) => {
+          if (!s.exists()) return false;
+          const st = s.data().status;
+          return st !== "dispatched" && st !== "cancelled";
+        });
+
+        const prevRemaining = Math.max(0, Number(parentData.remainingQtyTotal) || 0);
+        const prevFulfilled = Math.max(0, Number(parentData.fulfilledQtyTotal) || 0);
+        const newRemaining = hasOtherOpenSiblings ? Math.max(0, prevRemaining - childDispatchedQty) : 0;
+        const newFulfilled = prevFulfilled + childDispatchedQty;
+
+        const updatedParentItems = (parentData.items || []).map((line) => {
+          const addedQty = dispatchedByItemId.get(line.itemId) || 0;
+          const lineRem = Math.max(0, Number(line.remainingQty) || 0);
+          if (!hasOtherOpenSiblings && lineRem > 0) {
+            return {
+              ...line,
+              fulfilledQty: (Number(line.fulfilledQty) || 0) + lineRem,
+              remainingQty: 0
+            };
+          }
+          if (addedQty > 0 && lineRem > 0) {
+            const cleared = Math.min(lineRem, addedQty);
+            return {
+              ...line,
+              fulfilledQty: (Number(line.fulfilledQty) || 0) + cleared,
+              remainingQty: lineRem - cleared
+            };
+          }
+          return line;
+        });
+
+        const parentUpdate = {
+          items: updatedParentItems,
+          remainingQtyTotal: newRemaining,
+          fulfilledQtyTotal: newFulfilled,
+          updatedAt: serverTimestamp()
+        };
+
+        if (
+          newRemaining === 0 &&
+          !hasOtherOpenSiblings &&
+          ["ready_for_delivery", "partial_backorder", "preparing", "pending"].includes(parentData.status)
+        ) {
+          parentUpdate.status = "dispatched";
+          parentUpdate.hasBackorder = false;
+        }
+
+        tx.update(parentOrderRef, parentUpdate);
+      }
     });
   }
 

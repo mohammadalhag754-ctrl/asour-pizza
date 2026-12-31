@@ -1754,12 +1754,13 @@ button.kpi-card:hover {
   border-start-end-radius: 10px;
   border-end-end-radius: 10px;
   background: rgba(255, 255, 255, 0.62);
-  padding: 11px 14px;
+  padding: 9px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   text-align: right;
+  flex-wrap: wrap;
   transition: background-color var(--transition);
 }
 
@@ -1767,8 +1768,27 @@ button.kpi-card:hover {
   background: rgba(255, 255, 255, 0.9);
 }
 
-.order-child-btn .order-branch-lg {
-  font-size: 0.95rem;
+.order-child-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.order-child-qty {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.order-child-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* شريط جانبي خفيف لصفوف الطلبيات داخل نظرة عامة */

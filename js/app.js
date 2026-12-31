@@ -874,11 +874,25 @@ function getOrderRemainingQty(ord) {
   return (ord?.items || []).reduce((sum, i) => sum + Math.max(0, Number(i.remainingQty) || 0), 0);
 }
 
-function isOrderShortage(ord) {
+function getEffectiveOrderRemainingQty(ord, allOrders = state.orders) {
+  const rawRemaining = getOrderRemainingQty(ord);
+  if (rawRemaining <= 0) return 0;
+  const linkedChildren = (allOrders || []).filter((o) => o.parentOrderId === ord.id);
+  if (linkedChildren.length > 0) {
+    const hasOpenChild = linkedChildren.some((c) => c.status !== "dispatched" && c.status !== "cancelled");
+    if (!hasOpenChild) return 0;
+  } else if (ord.backorderOrderId) {
+    const child = (allOrders || []).find((o) => o.id === ord.backorderOrderId);
+    if (child && (child.status === "dispatched" || child.status === "cancelled")) return 0;
+  }
+  return rawRemaining;
+}
+
+function isOrderShortage(ord, allOrders = state.orders) {
   if (!ord) return false;
   if (ord.status === "cancelled" || ord.status === "dispatched") return false;
   if (ord.status === "partial_backorder") return true;
-  if (getOrderRemainingQty(ord) > 0) return true;
+  if (getEffectiveOrderRemainingQty(ord, allOrders) > 0) return true;
   if (isBackorderChildOrder(ord)) return true;
   return false;
 }
@@ -925,11 +939,13 @@ function groupOrdersForDisplay(orderList) {
 // بوابة المستودع المركزي — 3) الطلبيات
 // ============================================================================
 function renderWarehouseOrders() {
+  const shortageFiltered = state.orders.filter((o) => matchesOrderFilter(o, "partial_backorder"));
   const counts = {
     all: state.orders.length,
     pending: state.orders.filter((o) => matchesOrderFilter(o, "pending")).length,
     preparing: state.orders.filter((o) => matchesOrderFilter(o, "preparing")).length,
-    partial_backorder: state.orders.filter((o) => matchesOrderFilter(o, "partial_backorder")).length,
+    // عدّ البطاقات الفعلية المفتوحة دون تكرار الطلب الأساسي وملحقه
+    partial_backorder: groupOrdersForDisplay(shortageFiltered).length,
     ready_for_delivery: state.orders.filter((o) => matchesOrderFilter(o, "ready_for_delivery")).length,
     dispatched: state.orders.filter((o) => matchesOrderFilter(o, "dispatched")).length,
     cancelled: state.orders.filter((o) => matchesOrderFilter(o, "cancelled")).length
@@ -982,7 +998,7 @@ function renderOrderProgressHtml(ord) {
   const isFinalized = ord.status === "dispatched" || ord.status === "ready_for_delivery" || ord.status === "cancelled";
 
   const fulfilledQty = Number(ord.fulfilledQtyTotal) || 0;
-  const remainingQty = getOrderRemainingQty(ord);
+  const remainingQty = getEffectiveOrderRemainingQty(ord);
 
   if (remainingQty > 0 && fulfilledQty > 0) {
     const sumQty = fulfilledQty + remainingQty;
@@ -1049,19 +1065,32 @@ function renderOrderCardInnerHtml(ord, isNestedChild = false) {
   `;
 }
 
+function renderNestedChildOrderHtml(child) {
+  const st = getOrderStatusMeta(child.status);
+  const items = child.items || [];
+  const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
+  const orderNumText = `#${escapeHtml(child.orderNumber || child.id.slice(-5))}`;
+
+  return `
+    <button type="button" class="order-child-btn" data-open-order="${escapeHtml(child.id)}">
+      <span class="order-child-inline">
+        <span class="order-child-tag">ملحق</span>
+        <span class="order-num">${orderNumText}</span>
+        <span class="order-child-qty">${formatNumber(items.length)} أصناف • ${formatNumber(totalQty)} وحدة</span>
+      </span>
+      <span class="order-child-end">
+        <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
+        <span class="order-card-chevron" aria-hidden="true">${icon("chevronLeft", 16)}</span>
+      </span>
+    </button>
+  `;
+}
+
 function renderOrderCardHtml(ord, children = []) {
   const accentClass = getOrderAccentClass(ord);
   const childrenHtml = children.length
     ? `<div class="order-children">
-        ${children
-          .map(
-            (child) => `
-              <button type="button" class="order-child-btn" data-open-order="${escapeHtml(child.id)}">
-                ${renderOrderCardInnerHtml(child, true)}
-              </button>
-            `
-          )
-          .join("")}
+        ${children.map((child) => renderNestedChildOrderHtml(child)).join("")}
       </div>`
     : "";
 
@@ -1153,8 +1182,9 @@ function renderOrderDrawerContent(ord) {
     return target > 0 && avail > 0;
   });
 
-  const fulfillmentNotice = ord.hasBackorder
-    ? `<div class="note-box"><strong>صرف جزئي:</strong> تم تجهيز <strong>${formatNumber(ord.fulfilledQtyTotal || 0)}</strong> وحدة للتسليم، والمتبقي <strong>${formatNumber(ord.remainingQtyTotal || 0)}</strong> وحدة في الطلب الفرعي <strong>#${escapeHtml(ord.backorderOrderNumber || "")}</strong> (قيد التجهيز — ناقص).</div>`
+  const effectiveRemaining = getEffectiveOrderRemainingQty(ord);
+  const fulfillmentNotice = ord.hasBackorder && effectiveRemaining > 0
+    ? `<div class="note-box"><strong>صرف جزئي:</strong> تم تجهيز <strong>${formatNumber(ord.fulfilledQtyTotal || 0)}</strong> وحدة للتسليم، والمتبقي <strong>${formatNumber(effectiveRemaining)}</strong> وحدة في الطلب الفرعي <strong>#${escapeHtml(ord.backorderOrderNumber || "")}</strong> (قيد التجهيز — ناقص).</div>`
     : ord.parentOrderId
       ? `<div class="note-box"><strong>طلب فرعي (ناقص):</strong> مرتبط بالطلب الأصلي <strong>#${escapeHtml(ord.parentOrderNumber || "")}</strong> ويُصرف فور توفر المخزون.</div>`
       : "";
@@ -1163,7 +1193,7 @@ function renderOrderDrawerContent(ord) {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         <span class="badge ${st.badgeClass}">${st.label}</span>
-        ${ord.hasBackorder ? `<span class="badge badge-info">متبقي: ${formatNumber(ord.remainingQtyTotal || 0)}</span>` : ""}
+        ${ord.hasBackorder && effectiveRemaining > 0 ? `<span class="badge badge-info">متبقي: ${formatNumber(effectiveRemaining)}</span>` : ""}
         ${ord.priority === "urgent" ? `<span class="badge badge-danger">أولوية عاجلة</span>` : ""}
       </div>
       <button type="button" class="btn btn-outline btn-sm no-print" id="print-order-btn">
