@@ -38,11 +38,12 @@ const store = new WarehouseStore();
 
 // حالة التطبيق المركزية
 const state = {
-  user: null, // { uid, email, displayName, role: 'warehouse'|'branch', branchId, branchName, isDemo }
+  user: null, // { uid, email, displayName, role: 'warehouse'|'branch', branchId, branchName }
   activeView: "overview", // warehouse: overview|inventory|orders|movements|branches | branch: catalog|my-orders
   categories: [],
   items: [],
   branches: [],
+  users: [],
   orders: [],
   movements: [],
   // فلاتر المخزون
@@ -74,12 +75,10 @@ const els = {
   loginPassword: document.getElementById("login-password"),
   loginError: document.getElementById("login-error"),
   loginSubmit: document.getElementById("login-submit"),
-  demoWarehouseBtn: document.getElementById("demo-warehouse-btn"),
-  demoBranchBtn: document.getElementById("demo-branch-btn"),
+  loginSpinner: document.getElementById("login-spinner"),
+  loginSubmitText: document.getElementById("login-submit-text"),
   shell: document.getElementById("app-shell"),
   topbarSubtitle: document.getElementById("topbar-subtitle"),
-  modeIndicator: document.getElementById("mode-indicator"),
-  roleSwitchBtn: document.getElementById("role-switch-btn"),
   userAvatar: document.getElementById("user-avatar"),
   userName: document.getElementById("user-name"),
   logoutBtn: document.getElementById("logout-btn"),
@@ -209,22 +208,12 @@ function showAppShell() {
   els.loginView.classList.add("hidden");
   els.shell.classList.remove("hidden");
 
-  const isDemo = Boolean(state.user?.isDemo);
-  els.modeIndicator.classList.toggle("hidden", !isDemo);
-  els.roleSwitchBtn.classList.toggle("hidden", !isDemo);
-
   const name = state.user?.displayName || (state.user?.role === "branch" ? state.user?.branchName : "مدير المستودع");
   els.userName.textContent = name;
   els.userAvatar.textContent = (name || "م").trim().charAt(0);
   els.topbarSubtitle.textContent = state.user?.role === "branch"
     ? `${state.user?.branchName || "بوابة الفرع"} — طلب مستلزمات`
     : "بوابة المستودع المركزي";
-
-  if (isDemo) {
-    els.roleSwitchBtn.textContent = state.user.role === "warehouse"
-      ? "عرض كفرع"
-      : "عرض كمستودع";
-  }
 
   renderNav();
   renderCurrentView();
@@ -258,71 +247,56 @@ function startSubscriptions() {
     },
     onError: (err, label) => {
       if (err?.code === "permission-denied") {
-        showToast("تنبيه: صلاحيات Firestore غير مهيأة لهذا الحساب بعد.", "warning", 5000);
+        showToast("تنبيه: صلاحيات الحساب غير مهيأة بعد، يرجى التواصل مع الإدارة.", "warning", 5000);
       } else {
         showToast(`تعذر تحميل بيانات ${label}`, "error");
       }
     }
   });
-}
 
-function enterDemo(role = "warehouse") {
-  store.setMode("demo");
-  state.user = role === "branch"
-    ? {
-        uid: "demo-branch",
-        email: "olaya@demo.local",
-        displayName: "خالد العتيبي",
-        role: "branch",
-        branchId: "branch-olaya",
-        branchName: "فرع العليا",
-        isDemo: true
+  if (state.user?.role === "warehouse") {
+    store.subscribeUsers(
+      (users) => {
+        state.users = users;
+        if (state.activeView === "branches") renderBranchesView();
+      },
+      (err) => {
+        console.warn("Could not subscribe users:", err);
       }
-    : {
-        uid: "demo-warehouse",
-        email: "admin@demo.local",
-        displayName: "مدير المستودع",
-        role: "warehouse",
-        isDemo: true
-      };
-  state.activeView = role === "branch" ? "catalog" : "overview";
-  startSubscriptions();
-  showAppShell();
-  showToast(
-    role === "branch" ? "تم الدخول التجريبي لبوابة فرع العليا" : "تم الدخول التجريبي لبوابة المستودع المركزي",
-    "success"
-  );
+    );
+  } else if (state.user?.uid) {
+    store.subscribeUserProfile(state.user.uid, (profile) => {
+      const nextBranchId = profile.branchId || state.user.branchId;
+      const nextBranchName = profile.branchName || state.user.branchName;
+      const nextDisplayName = profile.displayName || nextBranchName || state.user.displayName;
+      if (
+        nextBranchId !== state.user.branchId ||
+        nextBranchName !== state.user.branchName ||
+        nextDisplayName !== state.user.displayName
+      ) {
+        state.user = {
+          ...state.user,
+          branchId: nextBranchId,
+          branchName: nextBranchName,
+          displayName: nextDisplayName
+        };
+        els.userName.textContent = nextDisplayName;
+        els.userAvatar.textContent = (nextDisplayName || "م").trim().charAt(0);
+        els.topbarSubtitle.textContent = `${nextBranchName || "بوابة الفرع"} — طلب مستلزمات`;
+        renderNav();
+        renderCurrentView();
+      }
+    });
+  }
 }
 
-els.demoWarehouseBtn.addEventListener("click", () => enterDemo("warehouse"));
-els.demoBranchBtn.addEventListener("click", () => enterDemo("branch"));
-
-els.roleSwitchBtn.addEventListener("click", () => {
-  if (!state.user?.isDemo) return;
-  const nextRole = state.user.role === "warehouse" ? "branch" : "warehouse";
-  if (nextRole === "branch") {
-    const firstBranch = state.branches[0] || { id: "branch-olaya", name: "فرع العليا", manager: "خالد العتيبي" };
-    state.user = {
-      ...state.user,
-      role: "branch",
-      branchId: firstBranch.id,
-      branchName: firstBranch.name,
-      displayName: firstBranch.manager || "مسؤول الفرع"
-    };
-    state.activeView = "catalog";
-  } else {
-    state.user = {
-      ...state.user,
-      role: "warehouse",
-      displayName: "مدير المستودع"
-    };
-    state.activeView = "overview";
+function setLoginLoading(loading) {
+  els.loginSubmit.disabled = loading;
+  if (els.loginSpinner) els.loginSpinner.classList.toggle("hidden", !loading);
+  if (els.loginSubmitText) {
+    els.loginSubmitText.textContent = loading ? "جاري تسجيل الدخول..." : "تسجيل الدخول";
   }
-  closeModal();
-  closeDrawer();
-  closeSheet();
-  showAppShell();
-});
+}
 
 els.loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -336,36 +310,31 @@ els.loginForm.addEventListener("submit", async (e) => {
     return;
   }
 
-  els.loginSubmit.disabled = true;
-  els.loginSubmit.textContent = "جاري الدخول...";
+  setLoginLoading(true);
   try {
     await signInWithEmailAndPassword(auth, email, password);
   } catch (err) {
     let msg = "تعذر تسجيل الدخول. تأكد من صحة البيانات.";
     if (err?.code === "auth/invalid-credential" || err?.code === "auth/wrong-password" || err?.code === "auth/user-not-found") {
       msg = "البريد الإلكتروني أو كلمة المرور غير صحيحة.";
+    } else if (err?.code === "auth/invalid-email") {
+      msg = "صيغة البريد الإلكتروني غير صحيحة.";
     } else if (err?.code === "auth/too-many-requests") {
-      msg = "محاولات كثيرة جداً، يرجى الانتظار قليلاً.";
+      msg = "محاولات كثيرة جداً، يرجى الانتظار قليلاً ثم المحاولة.";
     } else if (err?.code === "auth/network-request-failed") {
       msg = "لا يوجد اتصال بالإنترنت حالياً.";
     }
     els.loginError.textContent = msg;
     els.loginError.classList.remove("hidden");
   } finally {
-    els.loginSubmit.disabled = false;
-    els.loginSubmit.textContent = "تسجيل الدخول";
+    setLoginLoading(false);
   }
 });
 
 els.logoutBtn.addEventListener("click", async () => {
   store.cleanup();
   state.cart.clear();
-  if (state.user?.isDemo) {
-    state.user = null;
-    showLogin();
-    showToast("تم الخروج من الوضع التجريبي");
-    return;
-  }
+  state.users = [];
   await signOut(auth);
 });
 
@@ -382,17 +351,23 @@ function resolveRoleFromEmail(rawEmail) {
 
 onAuthStateChanged(auth, async (fbUser) => {
   if (!fbUser) {
-    if (state.user?.isDemo) return; // حافظ على الوضع التجريبي النشط
     state.user = null;
+    state.users = [];
     store.cleanup();
     showLogin();
     return;
   }
 
-  store.setMode("firebase");
   const normalizedEmail = String(fbUser.email || "").toLowerCase().trim();
   const role = resolveRoleFromEmail(normalizedEmail);
   const knownBranch = KNOWN_BRANCH_EMAILS[normalizedEmail] || null;
+
+  // تأكد من وجود مستند المستخدم في collection users دون الكتابة فوق بيانات ربط الفرع
+  try {
+    await store.ensureUserDocument(fbUser.uid, { email: normalizedEmail, role });
+  } catch (err) {
+    console.warn("Could not ensure user document:", err);
+  }
 
   let profile = null;
   try {
@@ -414,83 +389,24 @@ onAuthStateChanged(auth, async (fbUser) => {
     displayName: profile?.displayName || fbUser.displayName || (role === "warehouse" ? "مدير المستودع" : branchName),
     role,
     branchId,
-    branchName,
-    isDemo: false
+    branchName
   };
   state.activeView = role === "branch" ? "catalog" : "overview";
   startSubscriptions();
   showAppShell();
 });
 
-function openRoleSetupModal(fbUser) {
-  openModal({
-    title: "إعداد ملف الحساب لأول مرة",
-    bodyHtml: `
-      <p style="margin-top:0;color:var(--ink-muted);font-size:0.88rem;">
-        تم تسجيل دخولك بنجاح بحساب <strong>${escapeHtml(fbUser.email)}</strong>. حدّد نوع هذا الحساب لحفظ صلاحياته:
-      </p>
-      <form id="role-setup-form" class="login-form">
-        <div class="field">
-          <label for="setup-name">الاسم الظاهر</label>
-          <input id="setup-name" type="text" value="${escapeHtml(state.user.displayName)}" required />
-        </div>
-        <div class="field">
-          <label for="setup-role">الصلاحية</label>
-          <select id="setup-role">
-            <option value="warehouse">مدير المستودع المركزي</option>
-            <option value="branch">مسؤول فرع</option>
-          </select>
-        </div>
-        <div class="field hidden" id="setup-branch-wrap">
-          <label for="setup-branch">اختر الفرع</label>
-          <select id="setup-branch">
-            ${state.branches.length
-              ? state.branches.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join("")
-              : `<option value="branch-olaya">فرع العليا</option>`}
-          </select>
-        </div>
-      </form>
-    `,
-    footerHtml: `
-      <button type="button" class="btn btn-primary" id="save-role-setup-btn">حفظ والمتابعة</button>
-    `
-  });
-
-  const roleSel = document.getElementById("setup-role");
-  const branchWrap = document.getElementById("setup-branch-wrap");
-  roleSel.addEventListener("change", () => {
-    branchWrap.classList.toggle("hidden", roleSel.value !== "branch");
-  });
-
-  document.getElementById("save-role-setup-btn").addEventListener("click", async () => {
-    const role = roleSel.value;
-    const displayName = document.getElementById("setup-name").value.trim() || state.user.displayName;
-    const branchSel = document.getElementById("setup-branch");
-    const branchId = role === "branch" ? branchSel.value : "";
-    const branchName = role === "branch" ? (branchSel.options[branchSel.selectedIndex]?.text || "الفرع") : "";
-    try {
-      await store.saveUserProfile(fbUser.uid, { email: fbUser.email, displayName, role, branchId, branchName });
-      state.user = { ...state.user, displayName, role, branchId, branchName };
-      state.activeView = role === "branch" ? "catalog" : "overview";
-      closeModal();
-      showAppShell();
-      showToast("تم حفظ إعدادات الحساب بنجاح", "success");
-    } catch {
-      showToast("تعذر حفظ الملف في Firestore — تحقق من قواعد الأمان", "warning");
-      closeModal();
-    }
-  });
-}
-
 // ---------- التنقل العلوي ----------
 function renderNav() {
   if (!state.user) return;
-  const pendingCount = state.orders.filter((o) => o.status === "pending" || o.status === "preparing").length;
+  const pendingCount = state.orders.filter(
+    (o) => o.status === "pending" || o.status === "preparing" || o.status === "partial_backorder"
+  ).length;
 
   const tabs = state.user.role === "branch"
     ? [
         { id: "catalog", label: "طلب مستلزمات", icon: "shoppingCart" },
-        { id: "my-orders", label: "طلباتي", icon: "clipboardList", count: state.orders.filter((o) => o.branchId === state.user.branchId && o.status !== "dispatched" && o.status !== "cancelled").length }
+        { id: "my-orders", label: "طلباتي", icon: "clipboardList", count: state.orders.filter((o) => o.branchId === state.user.branchId && o.status !== "dispatched" && o.status !== "ready_for_delivery" && o.status !== "cancelled").length }
       ]
     : [
         { id: "overview", label: "نظرة عامة", icon: "layoutGrid" },
@@ -561,7 +477,9 @@ function renderWarehouseOverview() {
     const s = getStockState(i).key;
     return s === "low" || s === "out";
   });
-  const pendingOrders = state.orders.filter((o) => o.status === "pending" || o.status === "preparing");
+  const pendingOrders = state.orders.filter(
+    (o) => o.status === "pending" || o.status === "preparing" || o.status === "partial_backorder"
+  );
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const todayMovs = state.movements.filter((m) => toMillis(m.createdAt) >= todayStart.getTime()).length;
@@ -915,6 +833,8 @@ function renderWarehouseOrders() {
     all: state.orders.length,
     pending: state.orders.filter((o) => o.status === "pending").length,
     preparing: state.orders.filter((o) => o.status === "preparing").length,
+    partial_backorder: state.orders.filter((o) => o.status === "partial_backorder").length,
+    ready_for_delivery: state.orders.filter((o) => o.status === "ready_for_delivery").length,
     dispatched: state.orders.filter((o) => o.status === "dispatched").length,
     cancelled: state.orders.filter((o) => o.status === "cancelled").length
   };
@@ -934,6 +854,8 @@ function renderWarehouseOrders() {
         <button type="button" class="pill ${state.ordFilter === "all" ? "is-active" : ""}" data-ord-filter="all">الكل <span class="pill-count">${counts.all}</span></button>
         <button type="button" class="pill pill-accent ${state.ordFilter === "pending" ? "is-active" : ""}" data-ord-filter="pending">جديدة <span class="pill-count">${counts.pending}</span></button>
         <button type="button" class="pill ${state.ordFilter === "preparing" ? "is-active" : ""}" data-ord-filter="preparing">قيد التجهيز <span class="pill-count">${counts.preparing}</span></button>
+        <button type="button" class="pill pill-accent ${state.ordFilter === "partial_backorder" ? "is-active" : ""}" data-ord-filter="partial_backorder">ناقص (متبقي) <span class="pill-count">${counts.partial_backorder}</span></button>
+        <button type="button" class="pill ${state.ordFilter === "ready_for_delivery" ? "is-active" : ""}" data-ord-filter="ready_for_delivery">للتسليم <span class="pill-count">${counts.ready_for_delivery}</span></button>
         <button type="button" class="pill ${state.ordFilter === "dispatched" ? "is-active" : ""}" data-ord-filter="dispatched">تم الصرف <span class="pill-count">${counts.dispatched}</span></button>
         <button type="button" class="pill ${state.ordFilter === "cancelled" ? "is-active" : ""}" data-ord-filter="cancelled">ملغاة <span class="pill-count">${counts.cancelled}</span></button>
       </div>
@@ -963,6 +885,13 @@ function renderOrderRowHtml(ord) {
   const items = ord.items || [];
   const checkedCount = items.filter((i) => i.checked).length;
   const totalQty = items.reduce((sum, i) => sum + (Number(i.approvedQty ?? i.requestedQty) || 0), 0);
+  const isFinalized = ord.status === "dispatched" || ord.status === "ready_for_delivery" || ord.status === "cancelled";
+
+  const fulfillmentBadge = ord.hasBackorder
+    ? `<span class="badge badge-info badge-sm">مجهّز: ${formatNumber(ord.fulfilledQtyTotal || totalQty)} • متبقي: ${formatNumber(ord.remainingQtyTotal || 0)}</span>`
+    : ord.parentOrderId
+      ? `<span class="badge badge-warning badge-sm">ملحق للطلب #${escapeHtml(ord.parentOrderNumber || "")}</span>`
+      : "";
 
   return `
     <button type="button" class="order-row" data-open-order="${escapeHtml(ord.id)}">
@@ -971,11 +900,12 @@ function renderOrderRowHtml(ord) {
           <span class="order-branch">${escapeHtml(ord.branchName || "فرع")}</span>
           <span class="order-num">#${escapeHtml(ord.orderNumber || ord.id.slice(-5))}</span>
           <span class="badge ${st.badgeClass} badge-sm">${st.label}</span>
+          ${fulfillmentBadge}
           ${ord.priority === "urgent" ? `<span class="badge badge-danger badge-sm">عاجلة</span>` : ""}
         </div>
         <div class="order-row-sub">
           <span>${items.length} أصناف (${formatNumber(totalQty)} وحدة)</span>
-          ${ord.status !== "dispatched" && ord.status !== "cancelled" ? `<span>• التحقق: ${checkedCount}/${items.length}</span>` : ""}
+          ${!isFinalized ? `<span>• التحقق: ${checkedCount}/${items.length}</span>` : ""}
           <span>• ${formatRelativeTime(ord.createdAt)}</span>
         </div>
       </div>
@@ -1010,16 +940,42 @@ function openOrderDrawer(ord) {
 
 function renderOrderDrawerContent(ord) {
   const isWarehouse = state.user?.role === "warehouse";
-  const isLocked = ord.status === "dispatched" || ord.status === "cancelled" || !isWarehouse;
+  const isLocked =
+    ord.status === "dispatched" ||
+    ord.status === "ready_for_delivery" ||
+    ord.status === "cancelled" ||
+    !isWarehouse;
   const st = getOrderStatusMeta(ord.status);
   const draft = state.activeOrderDraft || [];
   const checkedCount = draft.filter((i) => i.checked).length;
   const pct = draft.length ? Math.round((checkedCount / draft.length) * 100) : 0;
 
+  // فحص ما إذا كان الطلب يحتوي على أي صنف بكمية غير متوفرة بالكامل في المخزون
+  const hasShortage = !isLocked && draft.some((line) => {
+    const invItem = state.items.find((i) => i.id === line.itemId);
+    const avail = invItem ? Math.max(0, Number(invItem.stockQty ?? invItem.stock) || 0) : 0;
+    const target = Math.max(0, Number(line.approvedQty ?? line.requestedQty) || 0);
+    return target > avail;
+  });
+
+  const canPartialFulfill = hasShortage && draft.some((line) => {
+    const invItem = state.items.find((i) => i.id === line.itemId);
+    const avail = invItem ? Math.max(0, Number(invItem.stockQty ?? invItem.stock) || 0) : 0;
+    const target = Math.max(0, Number(line.approvedQty ?? line.requestedQty) || 0);
+    return target > 0 && avail > 0;
+  });
+
+  const fulfillmentNotice = ord.hasBackorder
+    ? `<div class="note-box"><strong>صرف جزئي:</strong> تم تجهيز <strong>${formatNumber(ord.fulfilledQtyTotal || 0)}</strong> وحدة للتسليم، والمتبقي <strong>${formatNumber(ord.remainingQtyTotal || 0)}</strong> وحدة في الطلب الفرعي <strong>#${escapeHtml(ord.backorderOrderNumber || "")}</strong> (قيد التجهيز — ناقص).</div>`
+    : ord.parentOrderId
+      ? `<div class="note-box"><strong>طلب فرعي (ناقص):</strong> مرتبط بالطلب الأصلي <strong>#${escapeHtml(ord.parentOrderNumber || "")}</strong> ويُصرف فور توفر المخزون.</div>`
+      : "";
+
   const bodyHtml = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         <span class="badge ${st.badgeClass}">${st.label}</span>
+        ${ord.hasBackorder ? `<span class="badge badge-info">متبقي: ${formatNumber(ord.remainingQtyTotal || 0)}</span>` : ""}
         ${ord.priority === "urgent" ? `<span class="badge badge-danger">أولوية عاجلة</span>` : ""}
       </div>
       <button type="button" class="btn btn-outline btn-sm no-print" id="print-order-btn">
@@ -1027,6 +983,7 @@ function renderOrderDrawerContent(ord) {
       </button>
     </div>
 
+    ${fulfillmentNotice}
     ${ord.notes ? `<div class="note-box"><strong>ملاحظة الفرع:</strong> ${escapeHtml(ord.notes)}</div>` : ""}
 
     ${!isLocked ? `
@@ -1043,7 +1000,7 @@ function renderOrderDrawerContent(ord) {
       ${draft
         .map((line, idx) => {
           const invItem = state.items.find((i) => i.id === line.itemId);
-          const avail = invItem ? Number(invItem.stock) || 0 : null;
+          const avail = invItem ? Math.max(0, Number(invItem.stockQty ?? invItem.stock) || 0) : null;
           const shortWarn = !isLocked && avail !== null && line.approvedQty > avail;
           return `
             <div class="pick-line ${line.checked && !isLocked ? "is-checked" : ""}" data-line-idx="${idx}">
@@ -1076,13 +1033,20 @@ function renderOrderDrawerContent(ord) {
   let footerHtml = "";
   if (isWarehouse && !isLocked) {
     footerHtml = `
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" class="btn btn-danger-soft btn-sm" id="cancel-order-btn">إلغاء</button>
         <button type="button" class="btn btn-outline btn-sm" id="save-draft-btn">حفظ التقدم</button>
       </div>
-      <button type="button" class="btn btn-primary" id="dispatch-order-btn">
-        ${icon("truck", 16)} اعتماد وصرف الطلبية
-      </button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${hasShortage
+          ? `<button type="button" class="btn btn-secondary" id="partial-fulfill-btn" ${canPartialFulfill ? "" : "disabled"} title="صرف الكميات المتوفرة حالياً وترحيل المتبقي كطلب فرعي ناقص">
+              ${icon("layers", 16)} صرف المتاح
+            </button>`
+          : ""}
+        <button type="button" class="btn btn-primary" id="dispatch-order-btn">
+          ${icon("truck", 16)} اعتماد وصرف الطلبية
+        </button>
+      </div>
     `;
   } else if (!isWarehouse) {
     footerHtml = `
@@ -1150,6 +1114,29 @@ function renderOrderDrawerContent(ord) {
         closeDrawer();
       } catch (err) {
         showToast(err.message || "تعذر إلغاء الطلبية", "error");
+      }
+    });
+
+    document.getElementById("partial-fulfill-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "جاري صرف المتاح...";
+      try {
+        const result = await store.partialFulfillOrder(ord.id, state.activeOrderDraft, state.user.displayName);
+        if (result.hasBackorder) {
+          showToast(
+            `تم تجهيز ${formatNumber(result.fulfilledQtyTotal)} وحدة للتسليم وترحيل ${formatNumber(result.remainingQtyTotal)} وحدة في الطلب #${result.backorderOrderNumber}`,
+            "success",
+            5200
+          );
+        } else {
+          showToast(`تم تجهيز الطلب بالكامل (${formatNumber(result.fulfilledQtyTotal)} وحدة) للتسليم`, "success");
+        }
+        closeDrawer();
+      } catch (err) {
+        showToast(err.message || "حدث خطأ أثناء صرف المتاح", "error");
+        btn.disabled = false;
+        btn.innerHTML = `${icon("layers", 16)} صرف المتاح`;
       }
     });
 
@@ -1281,21 +1268,23 @@ function renderWarehouseMovements() {
 // بوابة المستودع المركزي — 5) الأفرع والإعدادات
 // ============================================================================
 function renderBranchesView() {
+  const linkableUsers = state.users.filter((u) => {
+    const email = String(u.email || "").toLowerCase().trim();
+    return email && !ADMIN_EMAILS.includes(email);
+  });
+
   els.mainContent.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">الأفرع والإعدادات</h1>
-        <p class="page-desc">إدارة فروع سلسلة المطاعم وتهيئة بيانات المستودع</p>
+        <p class="page-desc">إدارة فروع سلسلة المطاعم وربط حسابات مسؤولي الأفرع</p>
       </div>
       <div class="header-actions">
-        <button type="button" class="btn btn-danger-soft btn-sm" id="clear-items-btn">
-          ${icon("trash", 15)} مسح الأصناف التجريبية القديمة
-        </button>
         <button type="button" class="btn btn-primary" id="add-branch-btn">${icon("plus", 16)} فرع جديد</button>
       </div>
     </div>
 
-    <div class="branches-grid">
+    <div class="branches-grid" style="margin-bottom:22px;">
       ${state.branches
         .map(
           (br) => `
@@ -1316,30 +1305,90 @@ function renderBranchesView() {
         )
         .join("")}
     </div>
+
+    <section class="surface-section" aria-label="ربط حسابات الأفرع">
+      <div class="section-header">
+        <h2 class="section-title">${icon("user", 17)} ربط حسابات الأفرع</h2>
+        <span class="badge badge-muted badge-sm">${linkableUsers.length} حساب</span>
+      </div>
+      <div class="list-rows">
+        ${linkableUsers.length
+          ? linkableUsers
+              .map((u) => {
+                const currentBranchId = u.branchId || "";
+                const currentLabel = u.branchName || u.displayName || "غير مرتبط بعد";
+                const branchOptions = state.branches
+                  .map(
+                    (b) =>
+                      `<option value="${escapeHtml(b.id)}" data-branch-name="${escapeHtml(b.name)}" ${currentBranchId === b.id ? "selected" : ""}>${escapeHtml(b.name)}${b.code ? ` (${escapeHtml(b.code)})` : ""}</option>`
+                  )
+                  .join("");
+                return `
+                  <div class="user-link-row" data-user-row="${escapeHtml(u.id)}">
+                    <div class="user-link-info">
+                      <div class="user-link-email">${escapeHtml(u.email)}</div>
+                      <div class="user-link-meta">
+                        <span class="badge ${currentBranchId ? "badge-success" : "badge-warning"} badge-sm">${escapeHtml(currentLabel)}</span>
+                      </div>
+                    </div>
+                    <div class="user-link-controls">
+                      <select class="user-link-select" data-user-branch-select="${escapeHtml(u.id)}" aria-label="اختر الفرع لحساب ${escapeHtml(u.email)}">
+                        <option value="">— اختر الفرع —</option>
+                        ${branchOptions}
+                      </select>
+                      <button type="button" class="btn btn-primary btn-sm" data-save-user-link="${escapeHtml(u.id)}">
+                        ${icon("check", 14)} حفظ الربط
+                      </button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")
+          : `<div class="empty-state" style="padding:32px 16px;"><h3>لا توجد حسابات أفرع مسجلة بعد</h3><p style="margin:0;">عند تسجيل دخول أي حساب فرع سيظهر هنا تلقائياً لربطه بالفرع المناسب.</p></div>`}
+      </div>
+    </section>
   `;
 
   document.getElementById("add-branch-btn")?.addEventListener("click", () => openBranchModal(null));
-  document.getElementById("clear-items-btn")?.addEventListener("click", handleClearOldItems);
   els.mainContent.querySelectorAll("[data-edit-branch]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const br = state.branches.find((b) => b.id === btn.dataset.editBranch);
       if (br) openBranchModal(br);
     });
   });
-}
 
-async function handleClearOldItems() {
-  const msg = state.user?.isDemo
-    ? "سيتم مسح جميع الأصناف والتصنيفات الحالية من المتصفح تمهيداً لجلب أصناف Google Sheets. متابعة؟"
-    : "سيتم حذف جميع الأصناف القديمة من مجموعتي items والتصنيفات في Firestore (لا تتأثر الطلبيات السابقة). هل أنت متأكد؟";
-  if (!confirm(msg)) return;
-  try {
-    const count = await store.clearAllItems();
-    showToast(`تم مسح الأصناف القديمة بنجاح (${count} سجل)`, "success");
-  } catch (err) {
-    console.error(err);
-    showToast(err.message || "تعذر مسح الأصناف القديمة", "error");
-  }
+  els.mainContent.querySelectorAll("[data-save-user-link]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uid = btn.dataset.saveUserLink;
+      const select = els.mainContent.querySelector(`[data-user-branch-select="${CSS.escape(uid)}"]`);
+      const branchId = select?.value || "";
+      if (!branchId) {
+        showToast("يرجى اختيار الفرع أولاً", "warning");
+        return;
+      }
+      const branch = state.branches.find((b) => b.id === branchId);
+      const branchName = branch?.name || select?.options[select.selectedIndex]?.dataset?.branchName || branchId;
+
+      btn.disabled = true;
+      const origHtml = btn.innerHTML;
+      btn.textContent = "جاري الحفظ...";
+      try {
+        await store.linkUserToBranch({
+          uid,
+          branchId,
+          branchName,
+          displayName: branchName
+        });
+        showToast(`تم ربط الحساب بـ "${branchName}" بنجاح`, "success");
+      } catch (err) {
+        console.error("Error linking user to branch:", err);
+        showToast(err?.message || "تعذر حفظ ربط الحساب", "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    });
+  });
 }
 
 async function handleSyncProductsFromSheet(btn) {

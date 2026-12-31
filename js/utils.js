@@ -76,6 +76,10 @@ export function getOrderStatusMeta(status) {
       return { label: "جديدة", badgeClass: "badge-warning" };
     case "preparing":
       return { label: "قيد التجهيز", badgeClass: "badge-info" };
+    case "ready_for_delivery":
+      return { label: "تم التجهيز / للتسليم", badgeClass: "badge-success" };
+    case "partial_backorder":
+      return { label: "قيد التجهيز (ناقص)", badgeClass: "badge-warning" };
     case "dispatched":
       return { label: "تم الصرف", badgeClass: "badge-success" };
     case "cancelled":

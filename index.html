@@ -22,49 +22,89 @@
     </div>
   </div>
 
-  <!-- صفحة تسجيل الدخول -->
+  <!-- صفحة تسجيل الدخول (Split Screen - RTL) -->
   <section id="login-view" class="login-view hidden" aria-label="تسجيل الدخول">
-    <div class="login-card">
-      <div class="login-brand">
-        <img src="assets/logo.png" alt="شعار مطاعم البيتزا" class="login-logo" />
-        <h1>المستودع المركزي</h1>
-        <p>نظام إدارة المخزون وسلاسل الإمداد للأفرع</p>
+    <div class="login-split">
+      <!-- جهة بطاقة الدخول (يمين في RTL) -->
+      <div class="login-form-pane">
+        <div class="login-card">
+          <div class="login-mobile-brand">
+            <img src="assets/logo.png" alt="شعار المستودع المركزي" class="login-mobile-logo" />
+            <div class="login-mobile-title">المستودع المركزي</div>
+            <p class="login-mobile-subtitle">إدارة مخزون وطلبيات الأفرع</p>
+          </div>
+
+          <div class="login-card-header">
+            <h1>تسجيل الدخول</h1>
+            <p>أدخل بيانات حسابك للمتابعة إلى النظام</p>
+          </div>
+
+          <form id="login-form" class="login-form" novalidate>
+            <div class="field">
+              <label for="login-email">البريد الإلكتروني</label>
+              <input id="login-email" type="email" autocomplete="email" placeholder="name@warehouse.com" required />
+            </div>
+
+            <div class="field">
+              <label for="login-password">كلمة المرور</label>
+              <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+            </div>
+
+            <div id="login-error" class="form-error hidden" role="alert"></div>
+
+            <button type="submit" id="login-submit" class="btn btn-primary btn-block btn-lg login-submit-btn">
+              <span class="btn-spinner hidden" id="login-spinner" aria-hidden="true"></span>
+              <span id="login-submit-text">تسجيل الدخول</span>
+            </button>
+          </form>
+        </div>
       </div>
 
-      <form id="login-form" class="login-form" novalidate>
-        <div class="field">
-          <label for="login-email">البريد الإلكتروني</label>
-          <input id="login-email" type="email" autocomplete="email" placeholder="example@pizza-chain.com" required />
+      <!-- لوحة البراند (يسار في RTL، تختفي على الموبايل) -->
+      <aside class="login-brand-pane" aria-hidden="true">
+        <div class="login-bg-art">
+          <!-- شريحة بيتزا -->
+          <svg class="drift-shape shape-1" viewBox="0 0 120 120" fill="none">
+            <path d="M60 12L104 94C76 108 44 108 16 94L60 12Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" fill="currentColor" fill-opacity="0.06"/>
+            <path d="M22 86C46 97 74 97 98 86" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            <circle cx="52" cy="58" r="6" fill="currentColor" fill-opacity="0.18"/>
+            <circle cx="70" cy="70" r="5" fill="currentColor" fill-opacity="0.15"/>
+            <circle cx="60" cy="39" r="4" fill="currentColor" fill-opacity="0.15"/>
+          </svg>
+          <!-- شريحة طماطم -->
+          <svg class="drift-shape shape-2" viewBox="0 0 100 100" fill="none">
+            <circle cx="50" cy="50" r="38" stroke="currentColor" stroke-width="2.5" fill="currentColor" fill-opacity="0.05"/>
+            <circle cx="50" cy="50" r="27" stroke="currentColor" stroke-width="1.8" stroke-dasharray="6 5"/>
+            <circle cx="50" cy="50" r="8" fill="currentColor" fill-opacity="0.14"/>
+          </svg>
+          <!-- ورقة ريحان -->
+          <svg class="drift-shape shape-3" viewBox="0 0 100 100" fill="none">
+            <path d="M20 80C20 40 45 18 82 18C82 55 60 80 20 80Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" fill="currentColor" fill-opacity="0.07"/>
+            <path d="M20 80L72 28" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <!-- حلقة زيتون -->
+          <svg class="drift-shape shape-4" viewBox="0 0 80 80" fill="none">
+            <circle cx="40" cy="40" r="26" stroke="currentColor" stroke-width="6" stroke-opacity="0.18"/>
+            <circle cx="40" cy="40" r="14" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.22"/>
+          </svg>
+          <!-- مثلث جبن / شريحة صغيرة -->
+          <svg class="drift-shape shape-5" viewBox="0 0 90 90" fill="none">
+            <path d="M45 14L78 70H12L45 14Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="currentColor" fill-opacity="0.06"/>
+            <circle cx="45" cy="48" r="5" fill="currentColor" fill-opacity="0.16"/>
+            <circle cx="34" cy="60" r="3.5" fill="currentColor" fill-opacity="0.14"/>
+          </svg>
         </div>
 
-        <div class="field">
-          <label for="login-password">كلمة المرور</label>
-          <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        <div class="login-brand-content">
+          <div class="brand-logo-wrap">
+            <img src="assets/logo.png" alt="شعار المستودع المركزي" class="login-brand-logo" />
+          </div>
+          <h2 class="login-brand-title">المستودع المركزي</h2>
+          <p class="login-brand-desc">
+            إدارة متكاملة لمخزون المستودع وتلبية طلبيات الأفرع بدقة وسلاسة في كل لحظة.
+          </p>
         </div>
-
-        <div id="login-error" class="form-error hidden" role="alert"></div>
-
-        <button type="submit" id="login-submit" class="btn btn-primary btn-block btn-lg">
-          تسجيل الدخول
-        </button>
-      </form>
-
-      <div class="login-divider">
-        <span>أو معاينة سريعة</span>
-      </div>
-
-      <div class="demo-actions">
-        <button type="button" id="demo-warehouse-btn" class="btn btn-subtle btn-block">
-          تجربة بوابة المستودع المركزي (بيانات تجريبية)
-        </button>
-        <button type="button" id="demo-branch-btn" class="btn btn-ghost btn-block">
-          تجربة بوابة طلبات الفرع (فرع العليا)
-        </button>
-      </div>
-
-      <p class="login-footnote">
-        الوضع التجريبي يعمل محلياً داخل المتصفح لتجربة الواجهة، بينما تسجيل الدخول الفعلي يتصل مباشرة بـ Firebase.
-      </p>
+      </aside>
     </div>
   </section>
 
@@ -79,13 +119,9 @@
             <span class="topbar-title">المستودع المركزي</span>
             <span id="topbar-subtitle" class="topbar-subtitle">إدارة الإمداد</span>
           </div>
-          <span id="mode-indicator" class="badge badge-warning badge-sm hidden">وضع تجريبي</span>
         </div>
 
         <div class="topbar-actions">
-          <button type="button" id="role-switch-btn" class="btn btn-ghost btn-sm hidden" title="تبديل العرض">
-            تبديل البوابة
-          </button>
           <div class="user-chip" id="user-chip">
             <span class="user-avatar" id="user-avatar">م</span>
             <span class="user-name" id="user-name">مدير المستودع</span>
