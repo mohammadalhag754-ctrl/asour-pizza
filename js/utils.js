@@ -123,6 +123,90 @@ export function showToast(message, type = "default", duration = 3200) {
   }, duration);
 }
 
+export function showUndoToast({
+  message,
+  duration = 7000,
+  onUndo,
+  successMessage = "تم التراجع بنجاح"
+}) {
+  let container = document.getElementById("undo-toast-container");
+  if (!container) {
+    container = document.createElement("div");
+    container.id = "undo-toast-container";
+    container.className = "undo-toast-container";
+    document.body.appendChild(container);
+  }
+
+  // استبدال أي شريط تراجع سابق حتى لا تتكدس الأشرطة
+  container.innerHTML = "";
+
+  const toast = document.createElement("div");
+  toast.className = "undo-toast";
+  toast.setAttribute("role", "status");
+  toast.setAttribute("aria-live", "polite");
+
+  const body = document.createElement("div");
+  body.className = "undo-toast-body";
+
+  const msgEl = document.createElement("span");
+  msgEl.className = "undo-toast-message";
+  msgEl.textContent = message;
+
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.className = "undo-toast-btn";
+  undoBtn.textContent = "تراجع";
+
+  body.appendChild(msgEl);
+  body.appendChild(undoBtn);
+
+  const track = document.createElement("div");
+  track.className = "undo-toast-track";
+  track.setAttribute("aria-hidden", "true");
+
+  const fill = document.createElement("div");
+  fill.className = "undo-toast-progress";
+  fill.style.animationDuration = `${duration}ms`;
+  track.appendChild(fill);
+
+  toast.appendChild(body);
+  toast.appendChild(track);
+  container.appendChild(toast);
+
+  requestAnimationFrame(() => toast.classList.add("is-visible"));
+
+  let dismissed = false;
+  let isUndoing = false;
+
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(timerId);
+    toast.classList.remove("is-visible");
+    setTimeout(() => toast.remove(), 260);
+  };
+
+  const timerId = setTimeout(dismiss, duration);
+
+  undoBtn.addEventListener("click", async () => {
+    if (isUndoing || dismissed || typeof onUndo !== "function") return;
+    isUndoing = true;
+    clearTimeout(timerId);
+    undoBtn.disabled = true;
+    undoBtn.textContent = "جاري التراجع...";
+    fill.style.animationPlayState = "paused";
+
+    try {
+      await onUndo();
+      dismiss();
+      showToast(successMessage, "success");
+    } catch (err) {
+      dismiss();
+      showToast(err?.message || "تعذر تنفيذ التراجع", "error");
+    }
+  });
+}
+
 export function exportToCsv(filename, headers, rows) {
   const escapeCell = (v) => {
     const s = String(v ?? "");

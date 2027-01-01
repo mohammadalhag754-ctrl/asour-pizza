@@ -19,7 +19,15 @@ import {
   runTransaction,
   serverTimestamp
 } from "../firebase-config.js";
-import { normalizeArabic } from "./utils.js";
+import { normalizeArabic, toMillis } from "./utils.js";
+
+const DELAYED_THRESHOLD_MS = 48 * 60 * 60 * 1000;
+
+function isTimestampDelayed(createdAt) {
+  const ms = toMillis(createdAt);
+  if (!ms) return false;
+  return Date.now() - ms >= DELAYED_THRESHOLD_MS;
+}
 
 export class WarehouseStore {
   constructor() {
@@ -186,6 +194,17 @@ export class WarehouseStore {
 
   async deleteItem(itemId) {
     await deleteDoc(doc(db, "items", itemId));
+  }
+
+  async restoreDocument(collectionName, docId, docData) {
+    if (!collectionName || !docId || !docData) {
+      throw new Error("بيانات الاستعادة غير مكتملة");
+    }
+    const { id: _ignored, ...rest } = docData;
+    await setDoc(doc(db, collectionName, docId), {
+      ...rest,
+      updatedAt: serverTimestamp()
+    });
   }
 
   // ---------- مزامنة المنتجات من Google Sheets CSV ----------
@@ -454,6 +473,8 @@ export class WarehouseStore {
 
     const parentOrderRef = parentOrderId && parentOrderId !== orderId ? doc(db, "orders", parentOrderId) : null;
 
+    let undoPayload = null;
+
     await runTransaction(db, async (tx) => {
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists()) throw new Error("الطلبية غير موجودة");
@@ -464,6 +485,12 @@ export class WarehouseStore {
       if (ord.status === "cancelled") {
         throw new Error("لا يمكن صرف طلبية ملغاة");
       }
+
+      const prevOrderData = { ...ord };
+      const isDelayed = isTimestampDelayed(ord.createdAt);
+      const createdMovIds = [];
+      const deductedItems = [];
+      let prevParentData = null;
 
       const itemRefs = finalItems.map((line) => doc(db, "items", line.itemId));
       const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
@@ -492,6 +519,7 @@ export class WarehouseStore {
         if (qtyToDeduct <= 0) return;
         childDispatchedQty += qtyToDeduct;
         dispatchedByItemId.set(line.itemId, (dispatchedByItemId.get(line.itemId) || 0) + qtyToDeduct);
+        deductedItems.push({ itemId: line.itemId, qty: qtyToDeduct });
 
         const snap = itemSnaps[idx];
         const data = snap.data();
@@ -505,6 +533,7 @@ export class WarehouseStore {
         });
 
         const movRef = doc(collection(db, "movements"));
+        createdMovIds.push(movRef.id);
         tx.set(movRef, {
           type: "OUT",
           itemId: line.itemId,
@@ -517,6 +546,7 @@ export class WarehouseStore {
           reference: ord.orderNumber || orderId,
           branchName: ord.branchName || "",
           note: `صرف طلبية ${ord.branchName || ""}`,
+          ...(isDelayed ? { isDelayed: true } : {}),
           userName: userName || "مدير المستودع",
           createdAt: serverTimestamp()
         });
@@ -533,6 +563,7 @@ export class WarehouseStore {
       // تحديث/إغلاق الطلب الأساسي تلقائياً عند صرف الملحق
       if (parentSnap && parentSnap.exists()) {
         const parentData = parentSnap.data();
+        prevParentData = { id: parentSnap.id, data: { ...parentData } };
         const hasOtherOpenSiblings = siblingSnaps.some((s) => {
           if (!s.exists()) return false;
           const st = s.data().status;
@@ -583,6 +614,76 @@ export class WarehouseStore {
 
         tx.update(parentOrderRef, parentUpdate);
       }
+
+      undoPayload = {
+        orderId,
+        prevOrderData,
+        createdMovIds,
+        deductedItems,
+        prevParentData,
+        isDelayed
+      };
+    });
+
+    return undoPayload;
+  }
+
+  // التراجع عن عملية صرف طلبية: إعادة الحالة السابقة، إعادة الكميات للمخزون، وحذف حركات الصرف المنشأة
+  async undoDispatch(undoPayload) {
+    if (!undoPayload?.orderId || !undoPayload?.prevOrderData) {
+      throw new Error("بيانات التراجع عن الصرف غير مكتملة");
+    }
+
+    const { orderId, prevOrderData, createdMovIds = [], deductedItems = [], prevParentData = null } = undoPayload;
+    const orderRef = doc(db, "orders", orderId);
+
+    // تجميع الكميات المخصومة لكل صنف لتفادي القراءة/التحديث المكرر لنفس المستند
+    const restoreQtyByItem = new Map();
+    deductedItems.forEach(({ itemId, qty }) => {
+      const q = Math.max(0, Number(qty) || 0);
+      if (itemId && q > 0) {
+        restoreQtyByItem.set(itemId, (restoreQtyByItem.get(itemId) || 0) + q);
+      }
+    });
+    const itemEntries = Array.from(restoreQtyByItem.entries());
+
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error("الطلبية غير موجودة");
+
+      const itemRefs = itemEntries.map(([itemId]) => doc(db, "items", itemId));
+      const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
+      const parentRef = prevParentData?.id ? doc(db, "orders", prevParentData.id) : null;
+      const parentSnap = parentRef ? await tx.get(parentRef) : null;
+
+      itemEntries.forEach(([, qtyToRestore], idx) => {
+        const snap = itemSnaps[idx];
+        if (!snap.exists()) return;
+        const data = snap.data();
+        const currentQty = Number(data.stockQty ?? data.stock) || 0;
+        const restoredQty = currentQty + qtyToRestore;
+        tx.update(itemRefs[idx], {
+          stock: restoredQty,
+          stockQty: restoredQty,
+          updatedAt: serverTimestamp()
+        });
+      });
+
+      tx.set(orderRef, {
+        ...prevOrderData,
+        updatedAt: serverTimestamp()
+      });
+
+      if (parentRef && parentSnap && parentSnap.exists() && prevParentData?.data) {
+        tx.set(parentRef, {
+          ...prevParentData.data,
+          updatedAt: serverTimestamp()
+        });
+      }
+
+      createdMovIds.forEach((movId) => {
+        if (movId) tx.delete(doc(db, "movements", movId));
+      });
     });
   }
 
@@ -660,6 +761,7 @@ export class WarehouseStore {
       }
 
       // خصم المتاح وتسجيل حركات OUT
+      const isDelayed = isTimestampDelayed(ord.createdAt);
       deductions.forEach(({ ref, data, line, qty, beforeQty, afterQty }) => {
         tx.update(ref, {
           stock: afterQty,
@@ -680,6 +782,7 @@ export class WarehouseStore {
           reference: ord.orderNumber || orderId,
           branchName: ord.branchName || "",
           note: `صرف جزئي للطلب ${ord.orderNumber || orderId}`,
+          ...(isDelayed ? { isDelayed: true } : {}),
           userName: userName || "مدير المستودع",
           createdAt: serverTimestamp()
         });

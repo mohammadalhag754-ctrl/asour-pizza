@@ -18,6 +18,7 @@ import {
   getOrderStatusMeta,
   getMovementMeta,
   showToast,
+  showUndoToast,
   exportToCsv,
   normalizeArabic,
   toMillis,
@@ -51,7 +52,7 @@ const state = {
   invFilter: "all", // all | low | out | <categoryId>
   openCategories: new Set(["flour-dough"]),
   // فلاتر الطلبيات
-  ordFilter: "all", // all | pending | preparing | dispatched | cancelled
+  ordFilter: "all", // all | new | partial_backorder | delayed | dispatched | cancelled
   // فلاتر الحركات
   movFilter: "all", // all | IN | OUT | ADJUST
   movDateFilter: "all", // all | today | 7d | 30d
@@ -636,7 +637,7 @@ function renderWarehouseOverview() {
         state.invFilter = "all";
       } else if (target === "orders-pending") {
         state.activeView = "orders";
-        state.ordFilter = "pending";
+        state.ordFilter = "new";
       } else if (target === "movements-today") {
         state.activeView = "movements";
         state.movDateFilter = "today";
@@ -897,9 +898,23 @@ function isOrderShortage(ord, allOrders = state.orders) {
   return false;
 }
 
+const DELAYED_ORDER_THRESHOLD_MS = 48 * 60 * 60 * 1000;
+
+function isOrderDelayed(ord) {
+  if (!ord) return false;
+  if (ord.status === "dispatched" || ord.status === "cancelled") return false;
+  const createdMs = toMillis(ord.createdAt);
+  if (!createdMs) return false;
+  return Date.now() - createdMs >= DELAYED_ORDER_THRESHOLD_MS;
+}
+
 function matchesOrderFilter(ord, filter) {
   if (filter === "all") return true;
+  if (filter === "new" || filter === "pending") {
+    return ord.status !== "dispatched" && ord.status !== "cancelled" && !isOrderShortage(ord);
+  }
   if (filter === "partial_backorder") return isOrderShortage(ord);
+  if (filter === "delayed") return isOrderDelayed(ord);
   if (filter === "preparing") return ord.status === "preparing" && !isOrderShortage(ord);
   return ord.status === filter;
 }
@@ -954,16 +969,16 @@ function groupOrdersForDisplay(orderList) {
 // بوابة المستودع المركزي — 3) الطلبيات
 // ============================================================================
 function renderWarehouseOrders() {
-  const shortageFiltered = state.orders.filter((o) => matchesOrderFilter(o, "partial_backorder"));
+  const countFor = (filterKey) =>
+    groupOrdersForDisplay(state.orders.filter((o) => matchesOrderFilter(o, filterKey))).length;
+
   const counts = {
-    all: state.orders.length,
-    pending: state.orders.filter((o) => matchesOrderFilter(o, "pending")).length,
-    preparing: state.orders.filter((o) => matchesOrderFilter(o, "preparing")).length,
-    // عدّ البطاقات الفعلية المفتوحة دون تكرار الطلب الأساسي وملحقه
-    partial_backorder: groupOrdersForDisplay(shortageFiltered).length,
-    ready_for_delivery: state.orders.filter((o) => matchesOrderFilter(o, "ready_for_delivery")).length,
-    dispatched: state.orders.filter((o) => matchesOrderFilter(o, "dispatched")).length,
-    cancelled: state.orders.filter((o) => matchesOrderFilter(o, "cancelled")).length
+    all: countFor("all"),
+    new: countFor("new"),
+    partial_backorder: countFor("partial_backorder"),
+    delayed: countFor("delayed"),
+    dispatched: countFor("dispatched"),
+    cancelled: countFor("cancelled")
   };
 
   const filtered = state.orders.filter((o) => matchesOrderFilter(o, state.ordFilter));
@@ -980,12 +995,11 @@ function renderWarehouseOrders() {
     <div class="toolbar">
       <div class="pills-row">
         <button type="button" class="pill ${state.ordFilter === "all" ? "is-active" : ""}" data-ord-filter="all">الكل <span class="pill-count">${counts.all}</span></button>
-        <button type="button" class="pill pill-accent ${state.ordFilter === "pending" ? "is-active" : ""}" data-ord-filter="pending">جديدة <span class="pill-count">${counts.pending}</span></button>
-        <button type="button" class="pill ${state.ordFilter === "preparing" ? "is-active" : ""}" data-ord-filter="preparing">قيد التجهيز <span class="pill-count">${counts.preparing}</span></button>
-        <button type="button" class="pill pill-accent ${state.ordFilter === "partial_backorder" ? "is-active" : ""}" data-ord-filter="partial_backorder">ناقص (متبقي) <span class="pill-count">${counts.partial_backorder}</span></button>
-        <button type="button" class="pill ${state.ordFilter === "ready_for_delivery" ? "is-active" : ""}" data-ord-filter="ready_for_delivery">للتسليم <span class="pill-count">${counts.ready_for_delivery}</span></button>
-        <button type="button" class="pill ${state.ordFilter === "dispatched" ? "is-active" : ""}" data-ord-filter="dispatched">تم الصرف <span class="pill-count">${counts.dispatched}</span></button>
-        <button type="button" class="pill ${state.ordFilter === "cancelled" ? "is-active" : ""}" data-ord-filter="cancelled">ملغاة <span class="pill-count">${counts.cancelled}</span></button>
+        <button type="button" class="pill ${state.ordFilter === "new" ? "is-active" : ""}" data-ord-filter="new">الجديد <span class="pill-count">${counts.new}</span></button>
+        <button type="button" class="pill pill-accent ${state.ordFilter === "partial_backorder" ? "is-active" : ""}" data-ord-filter="partial_backorder">الناقص <span class="pill-count">${counts.partial_backorder}</span></button>
+        <button type="button" class="pill pill-accent ${state.ordFilter === "delayed" ? "is-active" : ""}" data-ord-filter="delayed">تأخير <span class="pill-count">${counts.delayed}</span></button>
+        <button type="button" class="pill ${state.ordFilter === "dispatched" ? "is-active" : ""}" data-ord-filter="dispatched">تم صرفه <span class="pill-count">${counts.dispatched}</span></button>
+        <button type="button" class="pill ${state.ordFilter === "cancelled" ? "is-active" : ""}" data-ord-filter="cancelled">الملغاة <span class="pill-count">${counts.cancelled}</span></button>
       </div>
     </div>
 
@@ -1378,9 +1392,14 @@ function renderOrderDrawerContent(ord) {
       btn.disabled = true;
       btn.textContent = "جاري الصرف والخصم...";
       try {
-        await store.dispatchOrder(ord.id, state.activeOrderDraft, state.user.displayName);
-        showToast(`تم صرف طلبية ${ord.branchName} وخصم الكميات تلقائياً`, "success");
+        const undoPayload = await store.dispatchOrder(ord.id, state.activeOrderDraft, state.user.displayName);
         closeDrawer();
+        showUndoToast({
+          message: `تم صرف طلبية ${ord.branchName} وخصم الكميات تلقائياً`,
+          duration: 7000,
+          onUndo: () => store.undoDispatch(undoPayload),
+          successMessage: "تم التراجع عن الصرف وإعادة الكميات للمخزون"
+        });
       } catch (err) {
         showToast(err.message || "حدث خطأ أثناء الصرف", "error");
         btn.disabled = false;
@@ -1590,6 +1609,7 @@ function renderWarehouseMovements() {
                             <div class="mov-item-sub">
                               ${m.sku ? `<span class="sku-tag">${escapeHtml(m.sku)}</span>` : ""}
                               ${m.note ? `<span>${escapeHtml(m.note)}</span>` : ""}
+                              ${m.isDelayed ? `<span class="mov-delayed-note">متأخر</span>` : ""}
                             </div>
                           </div>
 
@@ -2391,10 +2411,16 @@ function openItemModal(item) {
 
   document.getElementById("delete-item-btn")?.addEventListener("click", async () => {
     if (!confirm(`هل أنت متأكد من حذف "${item.name}"؟`)) return;
+    const itemSnapshot = { ...item };
     try {
       await store.deleteItem(item.id);
       closeModal();
-      showToast("تم حذف الصنف", "warning");
+      showUndoToast({
+        message: `تم حذف الصنف "${item.name}"`,
+        duration: 7000,
+        onUndo: () => store.restoreDocument("items", itemSnapshot.id, itemSnapshot),
+        successMessage: "تم استعادة الصنف بنجاح"
+      });
     } catch (err) {
       showToast(err.message || "تعذر حذف الصنف", "error");
     }
@@ -2464,10 +2490,16 @@ function openBranchModal(branch) {
 
   document.getElementById("delete-branch-btn")?.addEventListener("click", async () => {
     if (!confirm(`هل أنت متأكد من حذف "${branch.name}"؟`)) return;
+    const branchSnapshot = { ...branch };
     try {
       await store.deleteBranch(branch.id);
       closeModal();
-      showToast("تم حذف الفرع", "warning");
+      showUndoToast({
+        message: `تم حذف الفرع "${branch.name}"`,
+        duration: 7000,
+        onUndo: () => store.restoreDocument("branches", branchSnapshot.id, branchSnapshot),
+        successMessage: "تم استعادة الفرع بنجاح"
+      });
     } catch (err) {
       showToast(err.message || "تعذر حذف الفرع", "error");
     }
