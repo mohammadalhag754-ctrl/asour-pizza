@@ -216,7 +216,7 @@ function showAppShell() {
   els.userName.textContent = name;
   els.userAvatar.textContent = (name || "م").trim().charAt(0);
   els.topbarSubtitle.textContent = state.user?.role === "branch"
-    ? `${state.user?.branchName || "بوابة الفرع"} — طلب مستلزمات`
+    ? "بوابة الأفرع"
     : "بوابة المستودع المركزي";
 
   renderNav();
@@ -286,7 +286,7 @@ function startSubscriptions() {
         };
         els.userName.textContent = nextDisplayName;
         els.userAvatar.textContent = (nextDisplayName || "م").trim().charAt(0);
-        els.topbarSubtitle.textContent = `${nextBranchName || "بوابة الفرع"} — طلب مستلزمات`;
+        els.topbarSubtitle.textContent = "بوابة الأفرع";
         renderNav();
         renderCurrentView();
       }
