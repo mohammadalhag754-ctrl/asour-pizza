@@ -911,10 +911,11 @@ function isOrderDelayed(ord) {
 function matchesOrderFilter(ord, filter) {
   if (filter === "all") return true;
   if (filter === "new" || filter === "pending") {
-    return ord.status !== "dispatched" && ord.status !== "cancelled" && !isOrderShortage(ord);
+    return (ord.status === "pending" || ord.status === "preparing") && !isOrderShortage(ord);
   }
   if (filter === "partial_backorder") return isOrderShortage(ord);
   if (filter === "delayed") return isOrderDelayed(ord);
+  if (filter === "dispatched") return isOrderFinished(ord);
   if (filter === "preparing") return ord.status === "preparing" && !isOrderShortage(ord);
   return ord.status === filter;
 }
