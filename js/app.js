@@ -446,6 +446,17 @@ function renderNav() {
 function renderCurrentView() {
   if (!state.user) return;
   const isBranch = state.user.role === "branch";
+  const isOverview = !isBranch && (state.activeView === "overview" || !["inventory", "orders", "movements", "branches"].includes(state.activeView));
+  const appShellEl = document.getElementById("app-shell");
+  if (appShellEl) {
+    appShellEl.classList.toggle("is-overview", isOverview);
+    appShellEl.classList.toggle("is-inner-tab", !isOverview);
+  }
+  const heroDateEl = document.getElementById("topbar-hero-date");
+  if (heroDateEl && !isOverview) {
+    heroDateEl.textContent = "";
+    heroDateEl.classList.add("hidden");
+  }
 
   if (isBranch) {
     if (state.activeView === "my-orders") renderBranchOrders();
@@ -519,53 +530,44 @@ function renderWarehouseOverview() {
     ? `${formatNumber(outCount)} نفد بالكامل • ${formatNumber(lowOnlyCount)} مخزون منخفض`
     : "جميع الأصناف متوفرة ضمن الحد الآمن ولا توجد نواقص حالياً";
 
-  els.mainContent.innerHTML = `
-    <div class="overview-date-bar">
-      <p class="overview-date-label">${escapeHtml(todayLabel)}</p>
-    </div>
+  const heroDateEl = document.getElementById("topbar-hero-date");
+  if (heroDateEl) {
+    heroDateEl.textContent = todayLabel;
+    heroDateEl.classList.remove("hidden");
+  }
 
+  els.mainContent.innerHTML = `
     ${emptyCatalogBanner}
 
     <section class="alert-hero-card ${hasAlerts ? "is-alert" : "is-ok"}" aria-label="تنبيهات المخزون">
       <div class="alert-hero-main">
         <span class="alert-hero-eyebrow">تنبيهات المخزون</span>
-        <div class="alert-hero-value-row">
-          <span class="alert-hero-value">${formatNumber(totalAlerts)}</span>
-          <p class="alert-hero-desc">${alertSummaryText}</p>
+        <p class="alert-hero-desc">${alertSummaryText}</p>
+        <div class="alert-hero-cta">
+          <button type="button" class="btn ${hasAlerts ? "btn-primary" : "btn-outline"}" data-jump="inventory-out">
+            عرض الكل
+          </button>
         </div>
       </div>
-      <div class="alert-hero-cta">
-        <button type="button" class="btn ${hasAlerts ? "btn-primary" : "btn-outline"}" data-jump="inventory-out">
-          عرض الكل
-        </button>
-      </div>
+      <div class="alert-hero-value" aria-hidden="true">${formatNumber(totalAlerts)}</div>
     </section>
 
-    <div class="overview-kpi-row">
-      <button type="button" class="mini-kpi-card" data-jump="orders-pending">
-        <div>
-          <div class="mini-kpi-label">طلبيات بانتظار الصرف</div>
-          <div class="mini-kpi-meta">${formatNumber(newOrdersCount)} جديدة</div>
-        </div>
-        <div class="mini-kpi-value">${formatNumber(pendingOrders.length)}</div>
+    <section class="kpi-triple-card" aria-label="ملخص المؤشرات">
+      <button type="button" class="kpi-triple-col" data-jump="orders-pending">
+        <div class="kpi-triple-value">${formatNumber(pendingOrders.length)}</div>
+        <div class="kpi-triple-label">طلبيات بانتظار الصرف</div>
       </button>
 
-      <button type="button" class="mini-kpi-card" data-jump="inventory">
-        <div>
-          <div class="mini-kpi-label">إجمالي الأصناف</div>
-          <div class="mini-kpi-meta">${formatNumber(state.categories.length)} تصنيفات</div>
-        </div>
-        <div class="mini-kpi-value">${formatNumber(totalItems)}</div>
+      <button type="button" class="kpi-triple-col" data-jump="inventory">
+        <div class="kpi-triple-value">${formatNumber(totalItems)}</div>
+        <div class="kpi-triple-label">إجمالي الأصناف</div>
       </button>
 
-      <button type="button" class="mini-kpi-card" data-jump="movements-today">
-        <div>
-          <div class="mini-kpi-label">حركات اليوم</div>
-          <div class="mini-kpi-meta">إجمالي السجل: ${formatNumber(state.movements.length)}</div>
-        </div>
-        <div class="mini-kpi-value">${formatNumber(todayMovs)}</div>
+      <button type="button" class="kpi-triple-col" data-jump="movements-today">
+        <div class="kpi-triple-value">${formatNumber(todayMovs)}</div>
+        <div class="kpi-triple-label">حركات اليوم</div>
       </button>
-    </div>
+    </section>
 
     <div class="overview-split">
       <section class="surface-section">
