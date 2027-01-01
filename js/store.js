@@ -29,6 +29,27 @@ function isTimestampDelayed(createdAt) {
   return Date.now() - ms >= DELAYED_THRESHOLD_MS;
 }
 
+// إزالة أي حقول بقيمة undefined قبل الإرسال إلى Firestore مع الحفاظ على Timestamp و FieldValue
+function stripUndefined(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item));
+  }
+  if (value && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return value;
+    }
+    const clean = {};
+    Object.keys(value).forEach((key) => {
+      if (value[key] !== undefined) {
+        clean[key] = stripUndefined(value[key]);
+      }
+    });
+    return clean;
+  }
+  return value;
+}
+
 export class WarehouseStore {
   constructor() {
     this.unsubs = [];
@@ -344,12 +365,12 @@ export class WarehouseStore {
       const updatePayload = { stock: afterQty, stockQty: afterQty, updatedAt: serverTimestamp() };
       if (supplier) updatePayload.supplier = supplier;
       tx.update(itemRef, updatePayload);
-      tx.set(movRef, {
+      tx.set(movRef, stripUndefined({
         type: "IN",
         itemId,
         sku: data.sku || itemId,
-        itemName: data.name,
-        unit: data.unit,
+        itemName: data.name || itemId,
+        unit: data.unit || "",
         qty: added,
         beforeQty,
         afterQty,
@@ -358,7 +379,7 @@ export class WarehouseStore {
         note: note || "",
         userName: userName || "مدير المستودع",
         createdAt: serverTimestamp()
-      });
+      }));
       return { beforeQty, afterQty };
     });
   }
@@ -492,54 +513,71 @@ export class WarehouseStore {
       const deductedItems = [];
       let prevParentData = null;
 
-      const itemRefs = finalItems.map((line) => doc(db, "items", line.itemId));
-      const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
+      // قراءة كل صنف فريد مرة واحدة لتجنب التحديث المكرر أو فقدان الخصم عند تكرار الصنف بالطلب
+      const uniqueItemIds = Array.from(new Set(finalItems.map((line) => line.itemId).filter(Boolean)));
+      const uniqueItemRefs = uniqueItemIds.map((id) => doc(db, "items", id));
+      const uniqueItemSnaps = await Promise.all(uniqueItemRefs.map((ref) => tx.get(ref)));
+      const itemMap = new Map();
+      uniqueItemIds.forEach((id, i) => {
+        itemMap.set(id, { ref: uniqueItemRefs[i], snap: uniqueItemSnaps[i] });
+      });
+
       const parentSnap = parentOrderRef ? await tx.get(parentOrderRef) : null;
       const siblingSnaps = siblingRefs.length ? await Promise.all(siblingRefs.map((ref) => tx.get(ref))) : [];
 
-      finalItems.forEach((line, idx) => {
+      // تجميع الكمية المطلوب خصمها لكل صنف والتحقق من كفاية الرصيد الفعلي بعد الاستلام
+      const totalDeductByItemId = new Map();
+      finalItems.forEach((line) => {
         const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
-        if (qtyToDeduct <= 0) return;
-        const snap = itemSnaps[idx];
-        if (!snap.exists()) {
-          throw new Error(`الصنف "${line.name}" غير موجود في المخزون`);
+        if (qtyToDeduct <= 0 || !line.itemId) return;
+        totalDeductByItemId.set(line.itemId, (totalDeductByItemId.get(line.itemId) || 0) + qtyToDeduct);
+      });
+
+      totalDeductByItemId.forEach((totalQty, itemId) => {
+        const entry = itemMap.get(itemId);
+        if (!entry || !entry.snap.exists()) {
+          throw new Error(`الصنف "${itemId}" غير موجود في المخزون`);
         }
-        const data = snap.data();
+        const data = entry.snap.data();
         const avail = Number(data.stockQty ?? data.stock) || 0;
-        if (qtyToDeduct > avail) {
-          throw new Error(`الرصيد غير كافٍ للصنف "${data.name || line.name}" — المتاح: ${avail}، المطلوب صرفه: ${qtyToDeduct}`);
+        if (totalQty > avail) {
+          throw new Error(`الرصيد غير كافٍ للصنف "${data.name || itemId}" — المتاح: ${avail}، المطلوب صرفه: ${totalQty}`);
         }
       });
 
       let childDispatchedQty = 0;
       const dispatchedByItemId = new Map();
+      const runningStockByItemId = new Map();
 
-      finalItems.forEach((line, idx) => {
+      uniqueItemIds.forEach((itemId) => {
+        const snap = itemMap.get(itemId)?.snap;
+        if (snap && snap.exists()) {
+          const d = snap.data();
+          runningStockByItemId.set(itemId, Number(d.stockQty ?? d.stock) || 0);
+        }
+      });
+
+      finalItems.forEach((line) => {
         const qtyToDeduct = Math.max(0, Number(line.approvedQty) || 0);
-        if (qtyToDeduct <= 0) return;
+        if (qtyToDeduct <= 0 || !line.itemId) return;
+        const entry = itemMap.get(line.itemId);
+        const data = entry.snap.data();
+        const beforeQty = runningStockByItemId.get(line.itemId) || 0;
+        const afterQty = beforeQty - qtyToDeduct;
+        runningStockByItemId.set(line.itemId, afterQty);
+
         childDispatchedQty += qtyToDeduct;
         dispatchedByItemId.set(line.itemId, (dispatchedByItemId.get(line.itemId) || 0) + qtyToDeduct);
         deductedItems.push({ itemId: line.itemId, qty: qtyToDeduct });
 
-        const snap = itemSnaps[idx];
-        const data = snap.data();
-        const beforeQty = Number(data.stockQty ?? data.stock) || 0;
-        const afterQty = beforeQty - qtyToDeduct;
-
-        tx.update(itemRefs[idx], {
-          stock: afterQty,
-          stockQty: afterQty,
-          updatedAt: serverTimestamp()
-        });
-
         const movRef = doc(collection(db, "movements"));
         createdMovIds.push(movRef.id);
-        tx.set(movRef, {
+        tx.set(movRef, stripUndefined({
           type: "OUT",
           itemId: line.itemId,
           sku: data.sku || line.sku || line.itemId,
-          itemName: data.name || line.name,
-          unit: data.unit || line.unit,
+          itemName: data.name || line.name || line.itemId,
+          unit: data.unit || line.unit || "",
           qty: qtyToDeduct,
           beforeQty,
           afterQty,
@@ -549,16 +587,28 @@ export class WarehouseStore {
           ...(isDelayed ? { isDelayed: true } : {}),
           userName: userName || "مدير المستودع",
           createdAt: serverTimestamp()
-        });
+        }));
       });
 
-      tx.update(orderRef, {
+      totalDeductByItemId.forEach((_, itemId) => {
+        const entry = itemMap.get(itemId);
+        const afterQty = runningStockByItemId.get(itemId);
+        if (entry && typeof afterQty === "number") {
+          tx.update(entry.ref, {
+            stock: afterQty,
+            stockQty: afterQty,
+            updatedAt: serverTimestamp()
+          });
+        }
+      });
+
+      tx.update(orderRef, stripUndefined({
         items: finalItems.map((l) => ({ ...l, checked: true })),
         status: "dispatched",
         dispatchedAt: serverTimestamp(),
         dispatchedBy: userName || "مدير المستودع",
         updatedAt: serverTimestamp()
-      });
+      }));
 
       // تحديث/إغلاق الطلب الأساسي تلقائياً عند صرف الملحق
       if (parentSnap && parentSnap.exists()) {
@@ -612,7 +662,7 @@ export class WarehouseStore {
           parentUpdate.hasBackorder = false;
         }
 
-        tx.update(parentOrderRef, parentUpdate);
+        tx.update(parentOrderRef, stripUndefined(parentUpdate));
       }
 
       undoPayload = {
@@ -669,16 +719,16 @@ export class WarehouseStore {
         });
       });
 
-      tx.set(orderRef, {
+      tx.set(orderRef, stripUndefined({
         ...prevOrderData,
         updatedAt: serverTimestamp()
-      });
+      }));
 
       if (parentRef && parentSnap && parentSnap.exists() && prevParentData?.data) {
-        tx.set(parentRef, {
+        tx.set(parentRef, stripUndefined({
           ...prevParentData.data,
           updatedAt: serverTimestamp()
-        });
+        }));
       }
 
       createdMovIds.forEach((movId) => {
@@ -702,8 +752,18 @@ export class WarehouseStore {
         throw new Error("لا يمكن صرف طلبية ملغاة");
       }
 
-      const itemRefs = finalItems.map((line) => doc(db, "items", line.itemId));
-      const itemSnaps = await Promise.all(itemRefs.map((ref) => tx.get(ref)));
+      const uniqueItemIds = Array.from(new Set(finalItems.map((line) => line.itemId).filter(Boolean)));
+      const uniqueItemRefs = uniqueItemIds.map((id) => doc(db, "items", id));
+      const uniqueItemSnaps = await Promise.all(uniqueItemRefs.map((ref) => tx.get(ref)));
+      const itemMap = new Map();
+      const runningStockByItemId = new Map();
+      uniqueItemIds.forEach((id, i) => {
+        itemMap.set(id, { ref: uniqueItemRefs[i], snap: uniqueItemSnaps[i] });
+        if (uniqueItemSnaps[i].exists()) {
+          const d = uniqueItemSnaps[i].data();
+          runningStockByItemId.set(id, Math.max(0, Number(d.stockQty ?? d.stock) || 0));
+        }
+      });
 
       const fulfilledLines = [];
       const remainingLines = [];
@@ -711,47 +771,48 @@ export class WarehouseStore {
       let totalRemainingQty = 0;
       const deductions = [];
 
-      finalItems.forEach((line, idx) => {
+      finalItems.forEach((line) => {
         const targetQty = Math.max(0, Number(line.approvedQty ?? line.requestedQty) || 0);
-        if (targetQty <= 0) return;
+        if (targetQty <= 0 || !line.itemId) return;
 
-        const snap = itemSnaps[idx];
-        const data = snap.exists() ? snap.data() : null;
-        const availQty = data ? Math.max(0, Number(data.stockQty ?? data.stock) || 0) : 0;
+        const entry = itemMap.get(line.itemId);
+        const data = entry?.snap?.exists() ? entry.snap.data() : null;
+        const availQty = runningStockByItemId.get(line.itemId) || 0;
 
         const fulfilledQty = Math.min(targetQty, availQty);
         const remainingQty = Math.max(0, targetQty - fulfilledQty);
 
         if (fulfilledQty > 0 && data) {
+          runningStockByItemId.set(line.itemId, availQty - fulfilledQty);
           deductions.push({
-            ref: itemRefs[idx],
+            ref: entry.ref,
             data,
             line,
             qty: fulfilledQty,
             beforeQty: availQty,
             afterQty: availQty - fulfilledQty
           });
-          fulfilledLines.push({
+          fulfilledLines.push(stripUndefined({
             ...line,
             requestedQty: targetQty,
             approvedQty: fulfilledQty,
             fulfilledQty,
             remainingQty,
             checked: true
-          });
+          }));
           totalFulfilledQty += fulfilledQty;
         }
 
         if (remainingQty > 0) {
-          remainingLines.push({
+          remainingLines.push(stripUndefined({
             itemId: line.itemId,
             sku: data?.sku || line.sku || line.itemId,
-            name: data?.name || line.name,
-            unit: data?.unit || line.unit,
+            name: data?.name || line.name || line.itemId,
+            unit: data?.unit || line.unit || "",
             requestedQty: remainingQty,
             approvedQty: remainingQty,
             checked: false
-          });
+          }));
           totalRemainingQty += remainingQty;
         }
       });
@@ -762,20 +823,25 @@ export class WarehouseStore {
 
       // خصم المتاح وتسجيل حركات OUT
       const isDelayed = isTimestampDelayed(ord.createdAt);
+      const updatedItemIds = new Set();
       deductions.forEach(({ ref, data, line, qty, beforeQty, afterQty }) => {
-        tx.update(ref, {
-          stock: afterQty,
-          stockQty: afterQty,
-          updatedAt: serverTimestamp()
-        });
+        if (!updatedItemIds.has(line.itemId)) {
+          updatedItemIds.add(line.itemId);
+          const finalAfterQty = runningStockByItemId.get(line.itemId) ?? afterQty;
+          tx.update(ref, {
+            stock: finalAfterQty,
+            stockQty: finalAfterQty,
+            updatedAt: serverTimestamp()
+          });
+        }
 
         const movRef = doc(collection(db, "movements"));
-        tx.set(movRef, {
+        tx.set(movRef, stripUndefined({
           type: "OUT",
           itemId: line.itemId,
           sku: data.sku || line.sku || line.itemId,
-          itemName: data.name || line.name,
-          unit: data.unit || line.unit,
+          itemName: data.name || line.name || line.itemId,
+          unit: data.unit || line.unit || "",
           qty,
           beforeQty,
           afterQty,
@@ -785,7 +851,7 @@ export class WarehouseStore {
           ...(isDelayed ? { isDelayed: true } : {}),
           userName: userName || "مدير المستودع",
           createdAt: serverTimestamp()
-        });
+        }));
       });
 
       // إنشاء طلب فرعي للجزء المتبقي (ناقص) بدون التأثير على الرصيد حالياً

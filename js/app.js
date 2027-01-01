@@ -1369,10 +1369,13 @@ function renderOrderDrawerContent(ord) {
 
     document.getElementById("partial-fulfill-btn")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
+      const originalHtml = btn.innerHTML;
+      let succeeded = false;
       btn.disabled = true;
       btn.textContent = "جاري صرف المتاح...";
       try {
         const result = await store.partialFulfillOrder(ord.id, state.activeOrderDraft, state.user.displayName);
+        succeeded = true;
         if (result.hasBackorder) {
           showToast(
             `تم تجهيز ${formatNumber(result.fulfilledQtyTotal)} وحدة للتسليم وترحيل ${formatNumber(result.remainingQtyTotal)} وحدة في الطلب #${result.backorderOrderNumber}`,
@@ -1384,18 +1387,25 @@ function renderOrderDrawerContent(ord) {
         }
         closeDrawer();
       } catch (err) {
-        showToast(err.message || "حدث خطأ أثناء صرف المتاح", "error");
-        btn.disabled = false;
-        btn.innerHTML = `${icon("layers", 16)} صرف المتاح`;
+        console.error("partialFulfillOrder error:", err);
+        showToast(err?.message || "حدث خطأ أثناء صرف المتاح", "error");
+      } finally {
+        if (!succeeded && btn.isConnected) {
+          btn.disabled = false;
+          btn.innerHTML = originalHtml;
+        }
       }
     });
 
     document.getElementById("dispatch-order-btn")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
+      const originalHtml = btn.innerHTML;
+      let succeeded = false;
       btn.disabled = true;
       btn.textContent = "جاري الصرف والخصم...";
       try {
         const undoPayload = await store.dispatchOrder(ord.id, state.activeOrderDraft, state.user.displayName);
+        succeeded = true;
         closeDrawer();
         showUndoToast({
           message: `تم صرف طلبية ${ord.branchName} وخصم الكميات تلقائياً`,
@@ -1404,9 +1414,13 @@ function renderOrderDrawerContent(ord) {
           successMessage: "تم التراجع عن الصرف وإعادة الكميات للمخزون"
         });
       } catch (err) {
-        showToast(err.message || "حدث خطأ أثناء الصرف", "error");
-        btn.disabled = false;
-        btn.innerHTML = `${icon("truck", 16)} اعتماد وصرف الطلبية`;
+        console.error("dispatchOrder error:", err);
+        showToast(err?.message || "حدث خطأ أثناء الصرف", "error");
+      } finally {
+        if (!succeeded && btn.isConnected) {
+          btn.disabled = false;
+          btn.innerHTML = originalHtml;
+        }
       }
     });
   }
@@ -2307,7 +2321,10 @@ function openReceiveModal(preselectedItem) {
     }
 
     const btn = e.currentTarget;
+    const originalHtml = btn.innerHTML;
+    let succeeded = false;
     btn.disabled = true;
+    btn.textContent = "جاري التسجيل...";
     try {
       const res = await store.receiveStock({
         itemId,
@@ -2317,11 +2334,17 @@ function openReceiveModal(preselectedItem) {
         note,
         userName: state.user.displayName
       });
+      succeeded = true;
       closeModal();
       showToast(`تم الاستلام بنجاح — الرصيد الجديد: ${formatNumber(res.afterQty)}`, "success");
     } catch (err) {
-      showToast(err.message || "تعذر تسجيل الاستلام", "error");
-      btn.disabled = false;
+      console.error("receiveStock error:", err);
+      showToast(err?.message || "تعذر تسجيل الاستلام", "error");
+    } finally {
+      if (!succeeded && btn.isConnected) {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
     }
   });
 }
